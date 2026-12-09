@@ -23,6 +23,7 @@ import { handlePaymentSelection } from '../commands/payment.command.js';
 import { generateAndSendLesson } from '../commands/lesson.comand.js';
 import { handleAdminFollowupAction, trackNewUser, isAdminUser, sendAdminNotification } from '../utils/analytics.util.js';
 import { apiService } from '../services/api.service.js';
+import { checkRateLimit, escapeHtml, extractAlertUserId } from '../utils/security.util.js';
 
 
 dotenv.config();
@@ -52,7 +53,10 @@ bot.use(async (ctx, next) => {
   if (ctx.callbackQuery) {
     console.log(`[Bot Callback Query] User ${ctx.from.id} clicked: ${ctx.callbackQuery.data}`);
   } else if (ctx.message?.text) {
-    console.log(`[Bot Text Message] User ${ctx.from.id} sent: ${ctx.message.text}`);
+    // Don't log message contents (payment references, personal info); log size only.
+    const t = ctx.message.text;
+    const label = t.startsWith('/') ? t.split(' ')[0] : `<text ${t.length} chars>`;
+    console.log(`[Bot Text Message] User ${ctx.from.id} sent: ${label}`);
   }
 
   // Answer callback queries immediately to prevent Telegram from auto-retrying unacknowledged requests
@@ -60,6 +64,14 @@ bot.use(async (ctx, next) => {
     try {
       await ctx.answerCallbackQuery();
     } catch (e) { }
+  }
+
+  // Per-user flood protection (protects Gemini / backend spend). Admins are exempt.
+  if (!isAdminUser(ctx.from.id) && (ctx.message || ctx.callbackQuery)) {
+    const allowed = await checkRateLimit(`updates:${ctx.from.id}`, 30, 60);
+    if (!allowed) {
+      return;
+    }
   }
 
   const userId = ctx.from.id;
@@ -71,11 +83,18 @@ bot.use(async (ctx, next) => {
 
   const updateKey = actionName ? `action_${userId}_${actionName}` : null;
 
-  // 1. Atomic Redis Distributed Lock (15s cooldown prevents duplicate execution & retries)
-  if (actionName) {
+  // 1. Atomic Redis Distributed Lock: held while the handler runs (60s safety TTL), then
+  //    shortened to a 3s double-tap guard so users can repeat an action right after.
+  const redisLockKey = actionName ? `lock:user_action:${userId}:${actionName}` : null;
+  const releaseRedisLock = async () => {
+    if (!redisLockKey) return;
+    try {
+      if (redis.isOpen) await redis.expire(redisLockKey, 3);
+    } catch (e) { }
+  };
+  if (redisLockKey) {
     try {
       if (redis.isOpen) {
-        const redisLockKey = `lock:user_action:${userId}:${actionName}`;
         const acquired = await redis.set(redisLockKey, 'locked', { NX: true, EX: 60 });
         if (!acquired) {
           return; // Suppress duplicate execution from concurrent processes or retries
@@ -115,6 +134,7 @@ bot.use(async (ctx, next) => {
       if (updateKey) {
         userActionLocks.delete(updateKey);
       }
+      await releaseRedisLock();
     }
   } else {
     try {
@@ -123,6 +143,7 @@ bot.use(async (ctx, next) => {
       if (updateKey) {
         userActionLocks.delete(updateKey);
       }
+      await releaseRedisLock();
     }
   }
 });
@@ -223,7 +244,7 @@ bot.on('message:text', async (ctx) => {
       const replyContent = parts.slice(2).join(' ');
       if (targetId && replyContent) {
         try {
-          await bot.api.sendMessage(targetId, `💬 *Maraki Support Team:*\n\n${replyContent}`, { parse_mode: 'Markdown' });
+          await bot.api.sendMessage(targetId, `💬 <b>Maraki Support Team:</b>\n\n${escapeHtml(replyContent)}`, { parse_mode: 'HTML' });
           await ctx.reply(`✅ Reply delivered to user \`${targetId}\`!`, { parse_mode: 'Markdown' });
           return;
         } catch (err: any) {
@@ -235,11 +256,10 @@ bot.on('message:text', async (ctx) => {
 
     if (ctx.message.reply_to_message?.text || ctx.message.reply_to_message?.caption) {
       const parentText = ctx.message.reply_to_message.text || ctx.message.reply_to_message.caption || '';
-      const match = parentText.match(/(?:User ID|ID):\s*`?(\d+)`?/i) || parentText.match(/id=(\d+)/i);
-      if (match && match[1]) {
-        const targetId = parseInt(match[1], 10);
+      const targetId = extractAlertUserId(parentText);
+      if (targetId) {
         try {
-          await bot.api.sendMessage(targetId, `💬 *Maraki Support Team:*\n\n${text}`, { parse_mode: 'Markdown' });
+          await bot.api.sendMessage(targetId, `💬 <b>Maraki Support Team:</b>\n\n${escapeHtml(text)}`, { parse_mode: 'HTML' });
           await ctx.reply(`✅ Reply delivered to user \`${targetId}\`!`, { parse_mode: 'Markdown' });
           return;
         } catch (err: any) {
@@ -294,14 +314,15 @@ bot.on('message:text', async (ctx) => {
     const name = [user.first_name, user.last_name].filter(Boolean).join(' ') || 'User';
     const username = user.username ? `@${user.username}` : 'No username';
 
+    // HTML + escaping: user-controlled names/messages with _ * ` must not break delivery.
     const supportAlert =
-      `📩 *New In-Bot Support Message*\n\n` +
-      `👤 *From:* ${name} (${username})\n` +
-      `🆔 *User ID:* \`${user.id}\`\n\n` +
-      `💬 *Message:*\n${text}\n\n` +
-      `👇 *To reply, simply use Telegram's Reply feature on this message!*`;
+      `📩 <b>New In-Bot Support Message</b>\n\n` +
+      `🆔 <b>User ID:</b> <code>${user.id}</code>\n` +
+      `👤 <b>From:</b> ${escapeHtml(name)} (${escapeHtml(username)})\n\n` +
+      `💬 <b>Message:</b>\n${escapeHtml(text)}\n\n` +
+      `👇 <b>To reply, simply use Telegram's Reply feature on this message!</b>`;
 
-    await sendAdminNotification(ctx, supportAlert, { parse_mode: 'Markdown' });
+    await sendAdminNotification(ctx, supportAlert, { parse_mode: 'HTML' });
 
     await ctx.reply(`✅ *Support message sent!* Our team will reply to you directly inside this bot chat.`, { parse_mode: 'Markdown' });
     return;
@@ -569,3 +590,4 @@ bot.catch(async (err) => {
   console.error(`Error while handling update ${err.ctx.update?.update_id}:`, err.error);
   await notifyAdminOnError(err.ctx, err.error, `Global Handler (Update ${err.ctx.update?.update_id})`);
 });
+
