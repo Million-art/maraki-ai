@@ -1,3 +1,4 @@
+import { escapeHtml } from './security.util.js';
 import { sendAdminNotification, ADMIN_TELEGRAM_ID } from './analytics.util.js';
 export { ADMIN_TELEGRAM_ID };
 /**
@@ -6,8 +7,8 @@ export { ADMIN_TELEGRAM_ID };
 export async function notifyAdminOnError(ctx, error, contextDescription) {
     try {
         const user = ctx?.from;
-        const name = [user?.first_name, user?.last_name].filter(Boolean).join(' ') || 'Unknown User';
-        const username = user?.username ? `@${user.username}` : 'No username';
+        const name = escapeHtml([user?.first_name, user?.last_name].filter(Boolean).join(' ') || 'Unknown User');
+        const username = user?.username ? `@${escapeHtml(user.username)}` : 'No username';
         const userId = user?.id || 'N/A';
         const errorMessage = error?.stack || error?.message || String(error);
         const contextTag = contextDescription ? `\n📍 <b>Location/Action:</b> ${contextDescription}` : '';
@@ -16,7 +17,7 @@ export async function notifyAdminOnError(ctx, error, contextDescription) {
             `🆔 <b>User ID:</b> <code>${userId}</code>` +
             `${contextTag}\n` +
             `❌ <b>Error Details:</b>\n` +
-            `<code>${errorMessage.slice(0, 1000)}</code>\n\n` +
+            `<code>${escapeHtml(errorMessage.slice(0, 1000))}</code>\n\n` +
             `👉 <a href="tg://user?id=${userId}">Click to message user</a>`;
         await sendAdminNotification(ctx, alertMessage, { parse_mode: 'HTML' });
     }

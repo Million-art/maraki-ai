@@ -7,7 +7,7 @@ export async function translationCommand(ctx: Context) {
   if (!ctx.from) return;
 
   await ctx.reply(
-    `🌐 Please send me the Amharic sentence you want to translate.`
+    `🌐 ወደ እንግሊዝኛ መተርጎም የሚፈልጉትን ዓረፍተ ነገር ይላኩ።\nSend me a sentence in Amharic, Afaan Oromo or Tigrinya to translate into English.`
   );
 }
 
@@ -62,6 +62,6 @@ export async function startTranslation(ctx: Context) {
   }
 
   await ctx.reply(
-    `Send me your Amharic text 🇪🇹`
+    `ጽሑፍዎን ይላኩ 🇪🇹\nSend your Amharic, Afaan Oromo or Tigrinya text.`
   );
 }

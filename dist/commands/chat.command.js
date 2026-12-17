@@ -3,20 +3,29 @@ import { callGeminiGenerateContent } from '../api/gemini/callGeminiGenerateConte
 import { apiService } from '../services/api.service.js';
 import { chatPrompt } from '../prompt/conversation.prompt.js';
 import { notifyAdminOnError } from '../utils/admin-notify.util.js';
+/** Ge'ez (Ethiopic) script: Amharic, Tigrinya, Ge'ez. */
+export function containsEthiopic(text) {
+    return /[\u1200-\u137F]/.test(text);
+}
 export async function chatMode(ctx) {
-    const text = ctx.message?.text;
-    // If the user sent normal text (not a command)
-    await ctx.reply(`👋 I see you typed: "${text}".\n\n` +
-        `To interact with me, use one of the following commands:\n` +
-        `/start - Main Menu\n` +
-        `/grammar - 🧹Correct your sentence\n` +
-        `/lesson - ✨Learn from your previous mistakes\n` +
-        `/translation - 🌐Amharic to English translation\n` +
-        `/referral_link - 🔗 Get your referral link\n` +
-        `/level - 📊 Check your level\n` +
-        `/usage - 📊 Check your daily usage limits\n` +
-        `/help - ❓ Get help\n\n` +
-        `Or just keep chatting and I'll help you practice English! 💬`);
+    const text = ctx.message?.text || '';
+    const miniAppUrl = process.env.MINI_APP_URL || 'https://maraki-mini-app.vercel.app/';
+    const keyboard = new InlineKeyboard();
+    if (miniAppUrl.includes('t.me/')) {
+        keyboard.url('🎙️ Speak with Maraki (Voice App)', miniAppUrl);
+    }
+    else {
+        keyboard.webApp('🎙️ Speak with Maraki (Voice App)', miniAppUrl);
+    }
+    keyboard.row().text('🌐 ወደ English ተርጉም (Translate)', 'translation');
+    keyboard.row().text('🔥 Daily Challenge', 'daily_challenge');
+    // A learner writing in Amharic most likely wants to know how to say it in English.
+    const intro = containsEthiopic(text)
+        ? `👋 በአማርኛ ጽፈዋል! ይህንን በእንግሊዝኛ እንዴት እንደሚባል ለማወቅ <b>🌐 Translate</b> ይጫኑ እና ዓረፍተ ነገሩን እንደገና ይላኩ።\n` +
+            `<i>Tap Translate, then send the sentence again to get it in English.</i>`
+        : `👋 እንግሊዝኛ ለመለማመድ ከታች ያለውን <b>Voice App</b> ይክፈቱ እና ከMaraki ጋር ያውሩ!\n` +
+            `<i>Open the Voice App below and talk with Maraki to practice your English.</i>`;
+    await ctx.reply(`${intro}\n\n/help — መመሪያ (Help)`, { parse_mode: 'HTML', reply_markup: keyboard });
 }
 export async function handleChatConversation(ctx) {
     if (!ctx.from || !ctx.message?.text)

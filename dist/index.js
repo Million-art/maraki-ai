@@ -5,8 +5,11 @@ import { bot } from './adapters/telegram.adapter.js';
 import { getOptedInUserIds } from './utils/daily-notify.util.js';
 import { buildDailyChallengeMessage } from './commands/challenge.command.js';
 import { sendWeeklyAdminDigest } from './commands/admin.command.js';
+import { requireInternalToken, isValidCronRequest, safeEqual, acquireOnceLock } from './utils/security.util.js';
 dotenv.config();
 const app = express();
+// Optional but strongly recommended: Telegram sends this back in X-Telegram-Bot-Api-Secret-Token.
+const WEBHOOK_SECRET = (process.env.WEBHOOK_SECRET || '').trim() || undefined;
 const port = process.env.PORT || 1000;
 // Middleware
 app.use(express.json({ limit: '5mb' }));
@@ -48,9 +51,10 @@ const initialize = async () => {
             if (webhookUrl) {
                 try {
                     const webhookInfo = await bot.api.getWebhookInfo();
-                    if (webhookInfo.url !== webhookUrl) {
-                        await bot.api.setWebhook(webhookUrl);
-                        console.log('Webhook set to:', webhookUrl);
+                    // Telegram never reports the secret back, so re-register whenever one is configured.
+                    if (webhookInfo.url !== webhookUrl || WEBHOOK_SECRET) {
+                        await bot.api.setWebhook(webhookUrl, WEBHOOK_SECRET ? { secret_token: WEBHOOK_SECRET } : undefined);
+                        console.log('Webhook set to:', webhookUrl, WEBHOOK_SECRET ? '(with secret token)' : '(WARNING: no WEBHOOK_SECRET set)');
                     }
                     else {
                         console.log('Webhook already set to:', webhookUrl);
@@ -103,6 +107,9 @@ function startWeeklyAdminDigestScheduler() {
             const currentWeekKey = `${year}_W${weekNumber}`;
             if (dayOfWeek === 1 && hour === 9 && lastSentDigestWeek !== currentWeekKey) {
                 lastSentDigestWeek = currentWeekKey;
+                // Prevent duplicate digests when more than one instance is running
+                if (!(await acquireOnceLock(`weekly_digest:${currentWeekKey}`, 7 * 24 * 3600)))
+                    return;
                 console.log(`[Weekly Digest Scheduler] Triggering Monday 9:00 AM EAT product intelligence briefing (${currentWeekKey})...`);
                 await sendWeeklyAdminDigest(bot.api);
             }
@@ -112,23 +119,16 @@ function startWeeklyAdminDigestScheduler() {
         }
     }, 15 * 60 * 1000); // Check every 15 minutes
 }
+// Every /internal/* route requires the shared INTERNAL_API_TOKEN (fails closed if unset)
+app.use('/internal', requireInternalToken);
 // Health check endpoint
 app.get('/', (req, res) => {
     res.send('Practice English is running');
 });
 // Secured daily challenge broadcast endpoint   triggered by GitHub Actions cron
 app.post('/cron/daily-challenge', async (req, res) => {
-    const secret = process.env.CRON_SECRET;
-    const authHeader = req.headers['authorization'];
-    if (!secret || authHeader !== `Bearer ${secret}`) {
-        res.status(401).json({
-            error: 'Unauthorized',
-            debug: {
-                serverHasSecret: !!secret,
-                serverSecretLength: secret ? secret.length : 0,
-                receivedHeader: authHeader ? authHeader.substring(0, 10) + '...' : 'none'
-            }
-        });
+    if (!isValidCronRequest(req)) {
+        res.status(401).json({ error: 'Unauthorized' });
         return;
     }
     try {
@@ -169,9 +169,7 @@ app.post('/cron/daily-challenge', async (req, res) => {
 });
 // Secured Weekly Assessment Intelligence Digest endpoint   triggered by cron or external caller
 app.post('/cron/weekly-digest', async (req, res) => {
-    const secret = process.env.CRON_SECRET;
-    const authHeader = req.headers['authorization'];
-    if (!secret || authHeader !== `Bearer ${secret}`) {
+    if (!isValidCronRequest(req)) {
         res.status(401).json({ error: 'Unauthorized' });
         return;
     }
@@ -182,7 +180,7 @@ app.post('/cron/weekly-digest', async (req, res) => {
     }
     catch (error) {
         console.error('[Weekly Digest Cron] Error:', error);
-        res.status(500).json({ error: 'Weekly digest failed', details: error?.message });
+        res.status(500).json({ error: 'Weekly digest failed' });
     }
 });
 // Internal Webhook: Direct Message Dispatch from Dashboard-Backend
@@ -273,6 +271,12 @@ app.post('/internal/broadcast-message', async (req, res) => {
         details: [],
         createdAt: Date.now(),
     };
+    // Drop finished jobs older than 24h so the in-memory map cannot grow without bound
+    const dayAgo = Date.now() - 24 * 3600 * 1000;
+    for (const [id, j] of broadcastJobs) {
+        if (j.createdAt < dayAgo)
+            broadcastJobs.delete(id);
+    }
     broadcastJobs.set(broadcastId, job);
     // Immediately respond to caller (Prevents Vercel/HTTP 504 Timeouts for 10k+ scale)
     res.status(200).json({
@@ -345,12 +349,6 @@ app.post('/internal/broadcast-message', async (req, res) => {
 });
 // Internal Webhook: Targeted Survey Broadcast
 app.post('/internal/survey-broadcast', async (req, res) => {
-    const token = req.headers['x-internal-token'];
-    const expectedToken = process.env.INTERNAL_API_TOKEN || 'dev-internal-token-123';
-    if (token && token !== expectedToken) {
-        res.status(401).json({ error: 'Unauthorized internal request' });
-        return;
-    }
     const { targetTelegramIds } = req.body;
     if (!Array.isArray(targetTelegramIds) || targetTelegramIds.length === 0) {
         res.status(400).json({ error: 'Invalid payload. targetTelegramIds required.' });
@@ -404,6 +402,10 @@ app.get('/internal/broadcast-status/:id', (req, res) => {
 });
 // Webhook endpoint for Telegram
 app.post('/webhook', async (req, res) => {
+    if (WEBHOOK_SECRET && !safeEqual(req.headers['x-telegram-bot-api-secret-token'], WEBHOOK_SECRET)) {
+        res.sendStatus(401);
+        return;
+    }
     try {
         // Ensure initialization is complete before handling updates
         await initialize();

@@ -60,12 +60,12 @@ describe('Menu & Callback Navigation Validation Test Suite', () => {
       await helpCommand(mockCtx);
 
       expect(mockCtx.reply).toHaveBeenCalledWith(
-        expect.stringContaining('Maraki AI   Quick Guide'),
+        expect.stringContaining('Maraki AI — Quick Guide'),
         expect.objectContaining({
           reply_markup: expect.objectContaining({
             inline_keyboard: expect.arrayContaining([
               expect.arrayContaining([
-                expect.objectContaining({ text: '🎙️ Talk with Maraki' })
+                expect.objectContaining({ text: '🎙️ Speak with Maraki (Voice App)' })
               ])
             ])
           })

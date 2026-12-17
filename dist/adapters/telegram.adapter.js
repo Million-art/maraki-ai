@@ -23,6 +23,10 @@ import { handlePaymentSelection } from '../commands/payment.command.js';
 import { generateAndSendLesson } from '../commands/lesson.comand.js';
 import { handleAdminFollowupAction, trackNewUser, isAdminUser, sendAdminNotification } from '../utils/analytics.util.js';
 import { apiService } from '../services/api.service.js';
+import { checkRateLimit, escapeHtml, extractAlertUserId } from '../utils/security.util.js';
+import { looksLikePaymentReference, extractPaymentReference } from '../utils/payment-reference.util.js';
+import { getAdminTelegramIds } from '../utils/analytics.util.js';
+import { InlineKeyboard } from 'grammy';
 dotenv.config();
 const bot_token = process.env.DEV_BOT_TOKEN || process.env.TOKEN || process.env.TKN || process.env.BOT_TOKEN;
 if (!bot_token) {
@@ -45,7 +49,10 @@ bot.use(async (ctx, next) => {
         console.log(`[Bot Callback Query] User ${ctx.from.id} clicked: ${ctx.callbackQuery.data}`);
     }
     else if (ctx.message?.text) {
-        console.log(`[Bot Text Message] User ${ctx.from.id} sent: ${ctx.message.text}`);
+        // Don't log message contents (payment references, personal info); log size only.
+        const t = ctx.message.text;
+        const label = t.startsWith('/') ? t.split(' ')[0] : `<text ${t.length} chars>`;
+        console.log(`[Bot Text Message] User ${ctx.from.id} sent: ${label}`);
     }
     // Answer callback queries immediately to prevent Telegram from auto-retrying unacknowledged requests
     if (ctx.callbackQuery) {
@@ -54,6 +61,13 @@ bot.use(async (ctx, next) => {
         }
         catch (e) { }
     }
+    // Per-user flood protection (protects Gemini / backend spend). Admins are exempt.
+    if (!isAdminUser(ctx.from.id) && (ctx.message || ctx.callbackQuery)) {
+        const allowed = await checkRateLimit(`updates:${ctx.from.id}`, 30, 60);
+        if (!allowed) {
+            return;
+        }
+    }
     const userId = ctx.from.id;
     const actionName = ctx.callbackQuery?.data
         ? ctx.callbackQuery.data
@@ -61,11 +75,21 @@ bot.use(async (ctx, next) => {
             ? ctx.message.text.split(' ')[0]
             : null;
     const updateKey = actionName ? `action_${userId}_${actionName}` : null;
-    // 1. Atomic Redis Distributed Lock (15s cooldown prevents duplicate execution & retries)
-    if (actionName) {
+    // 1. Atomic Redis Distributed Lock: held while the handler runs (60s safety TTL), then
+    //    shortened to a 3s double-tap guard so users can repeat an action right after.
+    const redisLockKey = actionName ? `lock:user_action:${userId}:${actionName}` : null;
+    const releaseRedisLock = async () => {
+        if (!redisLockKey)
+            return;
+        try {
+            if (redis.isOpen)
+                await redis.expire(redisLockKey, 3);
+        }
+        catch (e) { }
+    };
+    if (redisLockKey) {
         try {
             if (redis.isOpen) {
-                const redisLockKey = `lock:user_action:${userId}:${actionName}`;
                 const acquired = await redis.set(redisLockKey, 'locked', { NX: true, EX: 60 });
                 if (!acquired) {
                     return; // Suppress duplicate execution from concurrent processes or retries
@@ -107,6 +131,7 @@ bot.use(async (ctx, next) => {
             if (updateKey) {
                 userActionLocks.delete(updateKey);
             }
+            await releaseRedisLock();
         }
     }
     else {
@@ -117,6 +142,7 @@ bot.use(async (ctx, next) => {
             if (updateKey) {
                 userActionLocks.delete(updateKey);
             }
+            await releaseRedisLock();
         }
     }
 });
@@ -146,50 +172,88 @@ bot.command('stop_daily', async (ctx) => {
     await setNotifyPreference(ctx.from.id, 'no');
     await ctx.reply(`🔕 <b>Daily challenge notifications stopped.</b>\n\nYou can always re-enable them by clicking <b>🔥 Daily Challenge</b> and opting in again.`, { parse_mode: 'HTML' });
 });
-// Utility to extract File IDs for media (GIFs, Animations, Videos, Documents, Photos)
-bot.on('message:animation', async (ctx) => {
-    const fileId = ctx.message.animation.file_id;
-    console.log('\n====================================');
-    console.log('🎬 ANIMATION / GIF FILE ID RECEIVED:');
-    console.log(`User: ${ctx.from?.id} (@${ctx.from?.username || 'no_user'})`);
-    console.log(fileId);
-    console.log('====================================\n');
-    await ctx.reply(`🎬 <b>Here is the file_id for this GIF:</b>\n\n<code>${fileId}</code>`, { parse_mode: 'HTML' });
-});
-bot.on('message:document', async (ctx) => {
-    const doc = ctx.message.document;
-    const fileId = doc.file_id;
-    const fileName = doc.file_name || 'file';
-    const mimeType = doc.mime_type || '';
-    const isGif = fileName.toLowerCase().endsWith('.gif') || mimeType.includes('gif');
-    console.log('\n====================================');
-    console.log(`📄 DOCUMENT FILE ID RECEIVED (${fileName}, ${mimeType}):`);
-    console.log(`User: ${ctx.from?.id} (@${ctx.from?.username || 'no_user'})`);
-    console.log(fileId);
-    console.log('====================================\n');
-    const header = isGif ? '🎬 <b>Here is the file_id for this GIF:</b>' : `📄 <b>Here is the file_id for ${fileName}:</b>`;
-    await ctx.reply(`${header}\n\n<code>${fileId}</code>`, { parse_mode: 'HTML' });
-});
-bot.on('message:video', async (ctx) => {
-    const fileId = ctx.message.video.file_id;
-    console.log('\n====================================');
-    console.log('🎥 VIDEO FILE ID RECEIVED:');
-    console.log(`User: ${ctx.from?.id} (@${ctx.from?.username || 'no_user'})`);
-    console.log(fileId);
-    console.log('====================================\n');
-    await ctx.reply(`🎥 <b>Here is the exact VIDEO file_id:</b>\n\n<code>${fileId}</code>`, { parse_mode: 'HTML' });
-});
+// Admins get file IDs back for any media they send (used to set up broadcast media).
+// Everyone else is a learner: a photo or PDF is almost always a payment receipt
+// (screenshots and CBE PDF receipts are how most people share proof of transfer).
+async function replyWithFileId(ctx, label, fileId) {
+    console.log(`[Media] ${label} file_id from admin ${ctx.from?.id}: ${fileId}`);
+    await ctx.reply(`${label}\n\n<code>${fileId}</code>`, { parse_mode: 'HTML' });
+}
+async function forwardReceiptToAdmins(ctx, kind, fileId) {
+    const user = ctx.from;
+    if (!(await checkRateLimit(`receipt_media:${user.id}`, 5, 60 * 60))) {
+        await ctx.reply('⏳ ብዙ ፋይሎች ልከዋል። እባክዎን ትንሽ ቆይተው ይሞክሩ። (Too many uploads — please wait a little.)');
+        return;
+    }
+    const session = await getSession(user.id);
+    const tier = session?.selectedTier || 'monthly';
+    const name = [user.first_name, user.last_name].filter(Boolean).join(' ') || 'User';
+    const username = user.username ? `@${user.username}` : 'No username';
+    // Plain "User ID: <id>" line: extractAlertUserId reads it when an admin replies to this message.
+    const caption = `🧾 <b>Receipt screenshot / file from user</b>\n\n` +
+        `🆔 <b>User ID:</b> <code>${user.id}</code>\n` +
+        `👤 <b>From:</b> ${escapeHtml(name)} (${escapeHtml(username)})\n` +
+        `📦 <b>Selected plan:</b> ${escapeHtml(tier)}\n\n` +
+        `Check the amount, then approve below or reply to this message.`;
+    const keyboard = new InlineKeyboard()
+        .text('⚡ 1 Week', `admin_approve_${user.id}_weekly`)
+        .text('🌟 1 Month', `admin_approve_${user.id}_monthly`)
+        .row()
+        .text('🔥 3 Months', `admin_approve_${user.id}_quarterly`)
+        .text('🚀 1 Year', `admin_approve_${user.id}_yearly`);
+    let delivered = false;
+    for (const adminId of getAdminTelegramIds()) {
+        try {
+            const opts = { caption, parse_mode: 'HTML', reply_markup: keyboard };
+            if (kind === 'photo')
+                await ctx.api.sendPhoto(adminId, fileId, opts);
+            else
+                await ctx.api.sendDocument(adminId, fileId, opts);
+            delivered = true;
+        }
+        catch (err) {
+            console.error(`[Receipt Media] Failed to forward to admin ${adminId}:`, err?.message || err);
+        }
+    }
+    const tip = `💡 <b>ፈጣኑ መንገድ:</b> ከCBE / Dashen / Telebirr የመጣውን SMS ወይም የደረሰኝ ሊንክ (link) እዚሁ ፔስት ያድርጉ — በሰከንዶች ውስጥ በራስ-ሰር ይረጋገጣል።\n` +
+        `<i>Faster: paste the receipt link or bank SMS here and it is verified automatically.</i>`;
+    await ctx.reply(delivered
+        ? `✅ <b>ፋይልዎ ደርሶናል!</b> የድጋፍ ቡድናችን ተመልክቶ በቅርቡ VIPዎን ያነቃል።\n<i>We received your file; our team will review it and activate your VIP shortly.</i>\n\n${tip}`
+        : `⚠️ ፋይሉን አሁን መላክ አልተቻለም።\n\n${tip}`, { parse_mode: 'HTML' });
+}
 bot.on('message:photo', async (ctx) => {
     const photos = ctx.message.photo;
     const fileId = photos[photos.length - 1]?.file_id;
-    if (fileId) {
-        console.log('\n====================================');
-        console.log('📸 PHOTO FILE ID RECEIVED:');
-        console.log(`User: ${ctx.from?.id} (@${ctx.from?.username || 'no_user'})`);
-        console.log(fileId);
-        console.log('====================================\n');
-        await ctx.reply(`📸 <b>Here is the PHOTO file_id:</b>\n\n<code>${fileId}</code>`, { parse_mode: 'HTML' });
+    if (!fileId)
+        return;
+    if (isAdminUser(ctx.from.id))
+        return replyWithFileId(ctx, '📸 <b>Here is the PHOTO file_id:</b>', fileId);
+    await forwardReceiptToAdmins(ctx, 'photo', fileId);
+});
+bot.on('message:document', async (ctx) => {
+    const doc = ctx.message.document;
+    const fileName = doc.file_name || 'file';
+    const mimeType = doc.mime_type || '';
+    if (isAdminUser(ctx.from.id)) {
+        const isGif = fileName.toLowerCase().endsWith('.gif') || mimeType.includes('gif');
+        const header = isGif ? '🎬 <b>Here is the file_id for this GIF:</b>' : `📄 <b>Here is the file_id for ${escapeHtml(fileName)}:</b>`;
+        return replyWithFileId(ctx, header, doc.file_id);
     }
+    if (mimeType === 'application/pdf' || mimeType.startsWith('image/')) {
+        await forwardReceiptToAdmins(ctx, 'document', doc.file_id);
+        return;
+    }
+    await ctx.reply('📎 ይህንን ፋይል መክፈት አልችልም። ለክፍያ ማረጋገጫ የደረሰኝ ሊንክ፣ SMS ወይም screenshot ይላኩ።\n<i>I can\'t open this file. For payment, send the receipt link, SMS or a screenshot.</i>', { parse_mode: 'HTML' });
+});
+bot.on('message:animation', async (ctx) => {
+    if (!isAdminUser(ctx.from.id))
+        return;
+    await replyWithFileId(ctx, '🎬 <b>Here is the file_id for this GIF:</b>', ctx.message.animation.file_id);
+});
+bot.on('message:video', async (ctx) => {
+    if (!isAdminUser(ctx.from.id))
+        return;
+    await replyWithFileId(ctx, '🎥 <b>Here is the exact VIDEO file_id:</b>', ctx.message.video.file_id);
 });
 // Catch all text messages
 bot.on('message:text', async (ctx) => {
@@ -204,7 +268,7 @@ bot.on('message:text', async (ctx) => {
             const replyContent = parts.slice(2).join(' ');
             if (targetId && replyContent) {
                 try {
-                    await bot.api.sendMessage(targetId, `💬 *Maraki Support Team:*\n\n${replyContent}`, { parse_mode: 'Markdown' });
+                    await bot.api.sendMessage(targetId, `💬 <b>Maraki Support Team:</b>\n\n${escapeHtml(replyContent)}`, { parse_mode: 'HTML' });
                     await ctx.reply(`✅ Reply delivered to user \`${targetId}\`!`, { parse_mode: 'Markdown' });
                     return;
                 }
@@ -216,11 +280,10 @@ bot.on('message:text', async (ctx) => {
         }
         if (ctx.message.reply_to_message?.text || ctx.message.reply_to_message?.caption) {
             const parentText = ctx.message.reply_to_message.text || ctx.message.reply_to_message.caption || '';
-            const match = parentText.match(/(?:User ID|ID):\s*`?(\d+)`?/i) || parentText.match(/id=(\d+)/i);
-            if (match && match[1]) {
-                const targetId = parseInt(match[1], 10);
+            const targetId = extractAlertUserId(parentText);
+            if (targetId) {
                 try {
-                    await bot.api.sendMessage(targetId, `💬 *Maraki Support Team:*\n\n${text}`, { parse_mode: 'Markdown' });
+                    await bot.api.sendMessage(targetId, `💬 <b>Maraki Support Team:</b>\n\n${escapeHtml(text)}`, { parse_mode: 'HTML' });
                     await ctx.reply(`✅ Reply delivered to user \`${targetId}\`!`, { parse_mode: 'Markdown' });
                     return;
                 }
@@ -247,18 +310,6 @@ bot.on('message:text', async (ctx) => {
         await ctx.reply("🎉 Thank you so much for sharing your detailed feedback! We've saved your response.");
         return;
     }
-    // Auto-detect bank receipt links or tokens (e.g. mbreciept.cbe.com.et, receipts.dashenbanksc.com, or receipt.dashensuperapp.com)
-    if (text.includes('cbe.com.et') ||
-        text.includes('dashenbanksc.com') ||
-        text.includes('dashensuperapp.com') ||
-        text.includes('transactioninfo.ethiotelecom.et') ||
-        text.includes('ethiotelecom.et') ||
-        text.toLowerCase().includes('telebirr') ||
-        text.toLowerCase().includes('dashen') ||
-        (text.startsWith('v2-') && text.length > 8)) {
-        await handleReceiptVerification(ctx, text);
-        return;
-    }
     const session = await getSession(ctx.from.id);
     // Handle session modes
     if (session?.mode === 'support_chat') {
@@ -266,18 +317,23 @@ bot.on('message:text', async (ctx) => {
         const user = ctx.from;
         const name = [user.first_name, user.last_name].filter(Boolean).join(' ') || 'User';
         const username = user.username ? `@${user.username}` : 'No username';
-        const supportAlert = `📩 *New In-Bot Support Message*\n\n` +
-            `👤 *From:* ${name} (${username})\n` +
-            `🆔 *User ID:* \`${user.id}\`\n\n` +
-            `💬 *Message:*\n${text}\n\n` +
-            `👇 *To reply, simply use Telegram's Reply feature on this message!*`;
-        await sendAdminNotification(ctx, supportAlert, { parse_mode: 'Markdown' });
+        // HTML + escaping: user-controlled names/messages with _ * ` must not break delivery.
+        const supportAlert = `📩 <b>New In-Bot Support Message</b>\n\n` +
+            `🆔 <b>User ID:</b> <code>${user.id}</code>\n` +
+            `👤 <b>From:</b> ${escapeHtml(name)} (${escapeHtml(username)})\n\n` +
+            `💬 <b>Message:</b>\n${escapeHtml(text)}\n\n` +
+            `👇 <b>To reply, simply use Telegram's Reply feature on this message!</b>`;
+        await sendAdminNotification(ctx, supportAlert, { parse_mode: 'HTML' });
         await ctx.reply(`✅ *Support message sent!* Our team will reply to you directly inside this bot chat.`, { parse_mode: 'Markdown' });
         return;
     }
-    else if (session?.mode === 'awaiting_receipt') {
-        await setSession(ctx.from.id, { ...session, mode: undefined });
-        await handleReceiptVerification(ctx, text);
+    else if (session?.mode === 'awaiting_receipt' || looksLikePaymentReference(text)) {
+        // Receipt links / bank SMS are recognised in any mode except support chat (handled above),
+        // so a support question that merely mentions "Telebirr" reaches a human instead.
+        if (session?.mode === 'awaiting_receipt') {
+            await setSession(ctx.from.id, { ...session, mode: undefined });
+        }
+        await handleReceiptVerification(ctx, extractPaymentReference(text));
         return;
     }
     else if (session?.mode === 'lesson' || session?.mode === 'lesson_awaiting_topic') {
@@ -384,6 +440,8 @@ bot.on('callback_query:data', async (ctx) => {
                     `• \`https://mbreciept.cbe.com.et/v2-XXXXXX\`\n` +
                     `• \`https://transactioninfo.ethiotelecom.et/receipt/XXXXX\`\n` +
                     `• Transaction Reference: \`XXXXX\`\n\n` +
+                    `📱 You can also paste the *whole SMS* from CBE / Telebirr, or send a *screenshot* of the receipt.\n` +
+                    `ሙሉውን የባንክ SMS ፔስት ማድረግ ወይም የደረሰኙን screenshot መላክ ይችላሉ።\n\n` +
                     `⚡ Our automated system will verify your receipt with the bank network instantly!`, { parse_mode: 'Markdown' });
                 break;
             case 'contact_support':
