@@ -19,6 +19,8 @@ const FOREIGN_SCRIPTS: Array<[string, RegExp]> = [
   ['Hebrew', /[\u0590-\u05FF]/],
   ['Devanagari', /[\u0900-\u097F]/],
   ['CJK', /[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/],
+  // Seen in Gemma 4's Amharic: a Burmese syllable mid-word (e.g. "በከွန်ቶች").
+  ['Myanmar', /[\u1000-\u109F]/],
 ];
 
 /** Parses JSON the way the bot does: strips ```json fences first. */
@@ -35,8 +37,14 @@ export function countEthiopic(text: string): number {
   return (text.match(ETHIOPIC) || []).length;
 }
 
+// Any letter that is neither Latin nor Ge'ez: catches scripts not named above too
+// (Gemma 4 26B was seen putting Bengali letters inside an Amharic word).
+const OTHER_LETTER = /(?![\p{Script=Latin}\p{Script=Ethiopic}])\p{L}/u;
+
 export function foreignScriptsIn(text: string): string[] {
-  return FOREIGN_SCRIPTS.filter(([, re]) => re.test(text)).map(([name]) => name);
+  const named = FOREIGN_SCRIPTS.filter(([, re]) => re.test(text)).map(([name]) => name);
+  if (!named.length && OTHER_LETTER.test(text)) named.push('other');
+  return named;
 }
 
 export function wordCount(text: string): number {

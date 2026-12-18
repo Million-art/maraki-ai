@@ -14,6 +14,34 @@ export interface Provider {
 }
 
 const TIMEOUT_MS = Number(process.env.EVAL_TIMEOUT_MS || 180_000);
+// Longest expected answer (a lesson JSON) is ~600 tokens; the cap stops a runaway answer.
+const MAX_TOKENS = Number(process.env.EVAL_MAX_TOKENS || 1500);
+
+/** Collects the answer text from an OpenAI-style server-sent-events stream. */
+export async function readSse(body: ReadableStream<Uint8Array>): Promise<string> {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let text = '';
+  const handle = (line: string) => {
+    const t = line.trim();
+    if (!t.startsWith('data:')) return;
+    const payload = t.slice(5).trim();
+    if (!payload || payload === '[DONE]') return;
+    const chunk = JSON.parse(payload);
+    if (chunk.error) throw new Error(chunk.error.message || JSON.stringify(chunk.error));
+    text += chunk.choices?.[0]?.delta?.content || '';
+  };
+  for await (const part of body as any as AsyncIterable<Uint8Array>) {
+    buffer += decoder.decode(part, { stream: true });
+    let nl;
+    while ((nl = buffer.indexOf('\n')) >= 0) {
+      handle(buffer.slice(0, nl));
+      buffer = buffer.slice(nl + 1);
+    }
+  }
+  handle(buffer + decoder.decode());
+  return text;
+}
 
 async function postJson(url: string, headers: Record<string, string>, body: unknown): Promise<any> {
   const res = await fetch(url, {
@@ -65,16 +93,27 @@ function openAiProvider(spec: string): Provider {
   return {
     label: `openai:${model}@${baseUrl}`,
     async generate(prompt, json) {
-      const data = await postJson(
-        `${baseUrl}/chat/completions`,
-        apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
-        {
+      // Streamed: a slow CPU server can take minutes, and Node's fetch gives up after
+      // 300 s without response headers. Streaming sends headers at once.
+      const res = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
+        body: JSON.stringify({
           model,
           messages: [{ role: 'user', content: prompt }],
+          stream: true,
+          max_tokens: MAX_TOKENS,
+          // Maraki uses a non-thinking Gemini model, so compare like with like. Gemma 4 26B
+          // otherwise spends its whole token budget reasoning. EVAL_THINKING=1 keeps it on.
+          ...(process.env.EVAL_THINKING === '1' ? {} : { chat_template_kwargs: { enable_thinking: false } }),
           ...(json ? { response_format: { type: 'json_object' } } : {}),
-        },
-      );
-      const content: string = data?.choices?.[0]?.message?.content || '';
+        }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (!res.ok || !res.body) {
+        throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      }
+      const content = await readSse(res.body);
       // Some servers inline the reasoning of thinking models; keep only the answer.
       return content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
     },

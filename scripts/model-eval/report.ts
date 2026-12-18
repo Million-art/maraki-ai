@@ -17,7 +17,7 @@ export interface Answer {
 
 export interface CaseResult {
   case: EvalCase;
-  answers: Answer[]; // [modelA, modelB]
+  answers: Answer[]; // [modelA, modelB], or just [model] in single-model mode
 }
 
 export interface ModelSummary {
@@ -159,8 +159,8 @@ export function buildReport(runId: string, results: CaseResult[], summaries: Mod
   <div id="summary"></div>
   <div id="bytask"></div>
 
-  <h2>Blind ratings</h2>
-  <p class="note">For each case, pick the better answer. The two models are randomly assigned to "Answer 1" and "Answer 2" per case and hidden until you reveal them. Ratings are saved in this browser; use Export to share them.</p>
+  <h2 id="rh">Blind ratings</h2>
+  <p class="note" id="rnote">For each case, pick the better answer. The two models are randomly assigned to "Answer 1" and "Answer 2" per case and hidden until you reveal them. Ratings are saved in this browser; use Export to share them.</p>
   <div class="toolbar">
     <label>Task <select id="filter"><option value="">All</option></select></label>
     <span class="tally" id="tally"></span>
@@ -175,7 +175,13 @@ export function buildReport(runId: string, results: CaseResult[], summaries: Mod
   const D = JSON.parse(document.getElementById('data').textContent);
   const KEY = 'maraki-eval:' + D.runId;
   const ratings = JSON.parse(localStorage.getItem(KEY) || '{}');
-  let revealed = false;
+  const SINGLE = D.models.length === 1;
+  let revealed = SINGLE;
+  if (SINGLE) {
+    document.getElementById('rh').textContent = 'Ratings';
+    document.getElementById('rnote').textContent = 'Rate each answer: is it good enough to show a learner? Ratings are saved in this browser; use Export to share them.';
+    document.getElementById('reveal').classList.add('hidden');
+  }
   const el = (tag, attrs = {}, ...kids) => {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
@@ -188,12 +194,12 @@ export function buildReport(runId: string, results: CaseResult[], summaries: Mod
   const sec = ms => (ms / 1000).toFixed(1) + ' s';
 
   document.getElementById('sub').textContent =
-    D.cases.length + ' cases · run ' + D.runId + ' · A = ' + D.models[0] + ' · B = ' + D.models[1];
+    D.cases.length + ' cases · run ' + D.runId + (SINGLE ? ' · model: ' + D.models[0] : ' · A = ' + D.models[0] + ' · B = ' + D.models[1]);
 
   // Summary table
   const checkNames = [...new Set(D.summaries.flatMap(s => Object.keys(s.checkPassRate)))];
   const t = el('table');
-  t.append(el('tr', {}, el('th', {}, ''), ...D.summaries.map((s, i) => el('th', {}, (i ? 'B · ' : 'A · ') + s.model))));
+  t.append(el('tr', {}, el('th', {}, ''), ...D.summaries.map((s, i) => el('th', {}, (SINGLE ? '' : i ? 'B · ' : 'A · ') + s.model))));
   const row = (label, f) => t.append(el('tr', {}, el('th', {}, label), ...D.summaries.map(s => el('td', { class: 'num' }, f(s)))));
   row('Answered', s => s.answered + ' / ' + D.cases.length + (s.errors ? ' (' + s.errors + ' errors)' : ''));
   row('Passed every check', s => s.allChecksPass + ' / ' + D.cases.length);
@@ -203,7 +209,7 @@ export function buildReport(runId: string, results: CaseResult[], summaries: Mod
   document.getElementById('summary').append(t);
   const tasks = [...new Set(D.cases.map(c => c.task))];
   const t2 = el('table', { style: 'margin-top:12px' });
-  t2.append(el('tr', {}, el('th', {}, 'Passed every check, by task'), ...D.summaries.map((s, i) => el('th', {}, i ? 'B' : 'A'))));
+  t2.append(el('tr', {}, el('th', {}, 'Passed every check, by task'), ...D.summaries.map((s, i) => el('th', {}, SINGLE ? s.model : i ? 'B' : 'A'))));
   for (const task of tasks) t2.append(el('tr', {}, el('td', {}, task), ...D.summaries.map(s => { const r = s.byTask[task]; return el('td', { class: 'num' }, r.pass + ' / ' + r.total); })));
   document.getElementById('bytask').append(t2);
 
@@ -216,9 +222,19 @@ export function buildReport(runId: string, results: CaseResult[], summaries: Mod
 
   const save = () => { localStorage.setItem(KEY, JSON.stringify(ratings)); tally(); };
   // Model index shown on the left / right for a case
-  const order = c => c.swapped ? [1, 0] : [0, 1];
+  const order = c => SINGLE ? [0] : c.swapped ? [1, 0] : [0, 1];
+  const CHOICES = SINGLE
+    ? [['good', 'Good'], ['ok', 'Usable with edits'], ['bad', 'Bad']]
+    : [['left', 'Answer 1 better'], ['tie', 'Equally good'], ['right', 'Answer 2 better'], ['bad', 'Both bad']];
 
   function tally() {
+    if (SINGLE) {
+      const n = { good: 0, ok: 0, bad: 0 };
+      for (const c of D.cases) { const r = ratings[c.id]; if (r && r.choice in n) n[r.choice]++; }
+      document.getElementById('tally').textContent = 'Rated ' + (n.good + n.ok + n.bad) + ' / ' + D.cases.length +
+        ' · good ' + n.good + ' · usable ' + n.ok + ' · bad ' + n.bad;
+      return;
+    }
     const wins = [0, 0]; let ties = 0, bad = 0, n = 0;
     for (const c of D.cases) {
       const r = ratings[c.id]; if (!r || !r.choice) continue; n++;
@@ -237,12 +253,12 @@ export function buildReport(runId: string, results: CaseResult[], summaries: Mod
       const badges = el('div', { class: 'badges' }, ...a.checks.map(ch =>
         el('span', { class: 'b ' + (ch.pass ? 'ok' : 'no'), title: ch.detail || '' }, (ch.pass ? '✓ ' : '✗ ') + ch.name)));
       return el('div', { class: 'ans' },
-        el('h3', {}, label, el('span', { class: 'who hidden', 'data-who': '' }, (idx ? 'B · ' : 'A · ') + D.models[idx] + ' · ' + sec(a.ms))),
+        el('h3', {}, label, el('span', { class: 'who' + (revealed ? '' : ' hidden'), 'data-who': '' }, (SINGLE ? '' : idx ? 'B · ' : 'A · ') + D.models[idx] + ' · ' + sec(a.ms))),
         badges,
         a.error ? el('pre', { class: 'err' }, 'Error: ' + a.error) : el('pre', {}, a.text));
     };
     const r0 = ratings[c.id] || {};
-    const btns = [['left', 'Answer 1 better'], ['tie', 'Equally good'], ['right', 'Answer 2 better'], ['bad', 'Both bad']]
+    const btns = CHOICES
       .map(([v, txt]) => el('button', { 'aria-pressed': String(r0.choice === v), 'data-v': v }, txt));
     const note = el('input', { placeholder: 'Note (optional): e.g. Amharic sounds unnatural', value: r0.note || '' });
     const rate = el('div', { class: 'rate' }, ...btns, note);
@@ -256,7 +272,7 @@ export function buildReport(runId: string, results: CaseResult[], summaries: Mod
     cases.append(el('section', { class: 'case', 'data-task': c.task },
       el('header', {}, el('span', { class: 'tag' }, c.task), el('span', { class: 'input' }, c.input)),
       el('p', { class: 'look' }, 'Look for: ' + c.lookFor),
-      el('div', { class: 'pair' }, ansBox(l, 'Answer 1'), ansBox(r, 'Answer 2')),
+      el('div', { class: 'pair', style: SINGLE ? 'grid-template-columns:1fr' : '' }, ...(SINGLE ? [ansBox(l, 'Answer')] : [ansBox(l, 'Answer 1'), ansBox(r, 'Answer 2')])),
       rate));
   }
 
@@ -270,6 +286,7 @@ export function buildReport(runId: string, results: CaseResult[], summaries: Mod
   document.getElementById('export').addEventListener('click', () => {
     const out = D.cases.map(c => {
       const r = ratings[c.id] || {}; const [l, rt] = order(c);
+      if (SINGLE) return { id: c.id, task: c.task, input: c.input, rating: r.choice || null, note: r.note || '' };
       const winner = r.choice === 'left' ? D.models[l] : r.choice === 'right' ? D.models[rt] : r.choice || null;
       return { id: c.id, task: c.task, input: c.input, winner, note: r.note || '' };
     });
