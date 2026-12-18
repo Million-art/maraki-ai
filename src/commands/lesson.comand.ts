@@ -217,7 +217,7 @@ export const generateAndSendLesson = async (ctx: Context, topic: string) => {
 
   try {
     const prompt = interactiveLessonPrompt
-      .replace('{user_level}', userLevel)
+      .replaceAll('{user_level}', userLevel)
       .replace('{topic}', topic)
       .replace('{conversation_context}', session.conversationContext || 'Focus on Ethiopian conversational context');
 

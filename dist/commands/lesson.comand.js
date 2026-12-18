@@ -199,7 +199,7 @@ export const generateAndSendLesson = async (ctx, topic) => {
     let lessonData = null;
     try {
         const prompt = interactiveLessonPrompt
-            .replace('{user_level}', userLevel)
+            .replaceAll('{user_level}', userLevel)
             .replace('{topic}', topic)
             .replace('{conversation_context}', session.conversationContext || 'Focus on Ethiopian conversational context');
         const rawResponse = await callGeminiGenerateContent(prompt, 'complex');
