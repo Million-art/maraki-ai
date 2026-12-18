@@ -4,6 +4,8 @@
  *   npm run eval:models -- [--a <spec>] [--b <spec>] [--task grammar,lesson] [--limit 10]
  *                          [--concurrency 2] [--out scripts/model-eval/out]
  *
+ * --a none runs only model B (no comparison; the report rates each answer on its own).
+ *
  * Specs:  gemini:<model>               e.g. gemini:gemini-3.5-flash-lite (needs GEMINI_API_KEY)
  *         openai:<baseUrl>#<model>     e.g. openai:http://localhost:8080/v1#gemma-4-E4B-it
  *
@@ -70,7 +72,7 @@ async function main() {
   if (limit > 0) cases = cases.slice(0, limit);
   if (!cases.length) throw new Error(`No cases match --task ${tasks?.join(',')}`);
 
-  const providers = [makeProvider(specA), makeProvider(specB)];
+  const providers = specA === 'none' ? [makeProvider(specB)] : [makeProvider(specA), makeProvider(specB)];
   const runId = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 
   // One model at a time: a local server is usually busy with one request already.
@@ -80,8 +82,8 @@ async function main() {
     answers.push(await runAll(p, cases, concurrency));
   }
 
-  const results: CaseResult[] = cases.map((c, i) => ({ case: c, answers: [answers[0][i], answers[1][i]] }));
-  const summaries = [summarize(results, 0), summarize(results, 1)];
+  const results: CaseResult[] = cases.map((c, i) => ({ case: c, answers: answers.map(a => a[i]) }));
+  const summaries = providers.map((_, i) => summarize(results, i));
 
   const dir = join(outRoot, runId);
   mkdirSync(dir, { recursive: true });

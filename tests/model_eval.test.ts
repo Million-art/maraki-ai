@@ -49,6 +49,7 @@ describe('model-eval checks', () => {
   test('counts Ethiopic and spots asterisks', () => {
     expect(countEthiopic('ሰላም abc')).toBe(3);
     expect(foreignScriptsIn('Привет')).toEqual(['Cyrillic']);
+    expect(foreignScriptsIn('በከွန်ቶች')).toEqual(['Myanmar']);
     expect(runChecks(byId('translation-1'), '**Hello**, how are you? ሰላም ማለት hello ነው፣ በእንግሊዝኛ').find(ch => ch.name === 'no markdown asterisks')?.pass).toBe(false);
   });
 
@@ -85,5 +86,12 @@ describe('model-eval report', () => {
     const html = buildReport('run1', evil, [summarize(evil, 0), summarize(evil, 1)]);
     expect(html).not.toContain('</script><script>alert(1)');
     expect(html.match(/<\/script>/g)).toHaveLength(2);
+  });
+
+  test('single-model mode builds a report with ratings instead of blind pairs', () => {
+    const one = results.map(r => ({ case: r.case, answers: [r.answers[0]] }));
+    const html = buildReport('run1', one, [summarize(one, 0)]);
+    expect(html).toContain('"models":["A"]');
+    expect(html).toContain('Usable with edits');
   });
 });

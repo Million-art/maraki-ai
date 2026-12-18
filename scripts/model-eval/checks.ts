@@ -19,6 +19,8 @@ const FOREIGN_SCRIPTS: Array<[string, RegExp]> = [
   ['Hebrew', /[\u0590-\u05FF]/],
   ['Devanagari', /[\u0900-\u097F]/],
   ['CJK', /[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/],
+  // Seen in Gemma 4's Amharic: a Burmese syllable mid-word (e.g. "በከွန်ቶች").
+  ['Myanmar', /[\u1000-\u109F]/],
 ];
 
 /** Parses JSON the way the bot does: strips ```json fences first. */
