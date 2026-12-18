@@ -1,0 +1,6 @@
+# For eval_lang.py and live transcription (no PyTorch needed)
+sherpa-onnx>=2.0
+soundfile
+numpy
+pyarrow
+huggingface_hub
