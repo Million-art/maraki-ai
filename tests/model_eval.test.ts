@@ -95,3 +95,13 @@ describe('model-eval report', () => {
     expect(html).toContain('Usable with edits');
   });
 });
+
+describe('model-eval streaming', () => {
+  test('readSse joins streamed deltas split across chunks', async () => {
+    const { readSse } = await import('../scripts/model-eval/providers.js');
+    const parts = ['data: {"choices":[{"delta":{"content":"ሰላ"}}]}\n\nda', 'ta: {"choices":[{"delta":{"content":"ም!"}}]}\n\n', 'data: [DONE]\n\n'];
+    const enc = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({ start(c) { for (const p of parts) c.enqueue(enc.encode(p)); c.close(); } });
+    expect(await readSse(body)).toBe('ሰላም!');
+  });
+});
