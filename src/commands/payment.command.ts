@@ -3,6 +3,7 @@ import { apiService } from '../services/api.service.js';
 import { getSession, setSession } from '../utils/redis.js';
 import { InlineKeyboard } from 'grammy';
 import { isReservedPaymentReference, checkRateLimit } from '../utils/security.util.js';
+import { formatDualDate } from '../utils/ethiopian-calendar.util.js';
 
 import {
   trackUpgradeIntent,
@@ -19,7 +20,7 @@ export async function handlePaymentCommand(ctx: Context) {
     if (user && (user.isMarakiPremium || user.isPremium) && user.subscriptionExpiresAt) {
       const expires = new Date(user.subscriptionExpiresAt);
       if (expires > new Date()) {
-        const formattedDate = expires.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+        const formattedDate = formatDualDate(expires);
         activeNotice =
           `🌟 *ጊዜ ያልደረሰ VIP subscription አለዎት!*\n` +
           `አሁን ላይ active የሆነ የMaraki AI VIP subscription አለዎት (እስከ *${formattedDate}* የሚያገለግል)።\n\n` +
@@ -104,7 +105,8 @@ export async function handlePaymentSelection(ctx: Context, data: string) {
     `✅ *እንዴት active ማድረግ ይቻላል?*\n` +
     `1. ከላይ ካሉት (CBE / Dashen / Telebirr) ወደ **አንዱ** ብቻ በትክክል *${amount} ETB* ያስገቡ።\n` +
     `2. ከCBE / Dashen / Telebirr የክፍያውን ሊንክ ኮፒ ያድርጉ ወይም reference ቁጥሩን ይውሰዱ።\n` +
-    `3. ሊንኩን እዚሁ ቻት ላይ ፔስት (Paste) ያድርጉ ወይም ከታች **"Verify Payment"** ይጫኑ!\n\n` +
+    `3. ሊንኩን ወይም ሙሉውን SMS እዚሁ ቻት ላይ ፔስት (Paste) ያድርጉ ወይም ከታች **"Verify Payment"** ይጫኑ!\n` +
+    `   ሊንክ ከሌለዎት የደረሰኙን screenshot ይላኩ — የድጋፍ ቡድናችን ያረጋግጣል።\n\n` +
     `⚡ ክፍያዎ በሰከንዶች ውስጥ ተረጋግጦ active ይሆናል!${extensionNotice}`;
 
   try {
@@ -174,7 +176,7 @@ export async function handleReceiptVerification(ctx: Context, referenceText: str
         : '🎉 *ክፍያዎ በተሳካ ሁኔታ ተረጋግጧል!*';
 
       const newExpiry = result.user?.subscriptionExpiresAt
-        ? new Date(result.user.subscriptionExpiresAt).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+        ? formatDualDate(new Date(result.user.subscriptionExpiresAt))
         : 'Active';
 
       const extensionMessage = wasExtended

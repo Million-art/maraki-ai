@@ -217,7 +217,9 @@ Return JSON format with:
 // ── Exported builder for the broadcast endpoint ───────────────────────────────
 // Returns the message text + keyboard so the broadcast can send directly via bot.api
 export async function buildDailyChallengeMessage(userId: number): Promise<{ text: string; keyboard: InlineKeyboard }> {
-  const { streak } = await import('../utils/streak.util.js').then(m => m.updateDailyStreak(userId));
+  // Read-only: receiving the morning broadcast is not activity. Using updateDailyStreak here
+  // credited every opted-in user with a streak day whether or not they opened the bot.
+  const streak = await import('../utils/streak.util.js').then(m => m.getDailyStreak(userId));
 
   const botUsername = process.env.BOT_USERNAME || 'marakiai_bot';
   const miniAppUrl = process.env.MINI_APP_URL || 'https://maraki-mini-app.vercel.app/';

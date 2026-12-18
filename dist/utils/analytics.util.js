@@ -1,3 +1,4 @@
+import { escapeHtml } from './security.util.js';
 import { redis } from './redis.js';
 import { InlineKeyboard } from 'grammy';
 export const getAdminTelegramIds = () => {
@@ -66,8 +67,8 @@ export async function trackNewUser(ctx) {
     inMemorySeenUsers.add(userId);
     statsStore.newUsers++;
     const user = ctx.from;
-    const name = [user.first_name, user.last_name].filter(Boolean).join(' ') || 'User';
-    const username = user.username ? `@${user.username}` : 'No username';
+    const name = escapeHtml([user.first_name, user.last_name].filter(Boolean).join(' ') || 'User');
+    const username = user.username ? `@${escapeHtml(user.username)}` : 'No username';
     const alertMsg = `🆕 <b>New User Joined Maraki AI!</b>\n\n` +
         `👤 <b>Name:</b> ${name}\n` +
         `💬 <b>Username:</b> ${username}\n` +
@@ -93,9 +94,9 @@ export async function trackUpgradeIntent(ctx, tierName, amount) {
     catch (e) { }
     const user = ctx.from;
     const userId = user.id;
-    const name = [user.first_name, user.last_name].filter(Boolean).join(' ') || 'User';
+    const name = escapeHtml([user.first_name, user.last_name].filter(Boolean).join(' ') || 'User');
     const firstName = user.first_name || 'there';
-    const username = user.username ? `@${user.username}` : 'No username';
+    const username = user.username ? `@${escapeHtml(user.username)}` : 'No username';
     const keyboard = new InlineKeyboard()
         .text("💬 Send Follow-up via Bot", `admin_followup_${userId}`)
         .text("🎁 Send Special Discount", `admin_discount_${userId}`);
@@ -160,8 +161,8 @@ export async function trackPaymentAttempt(ctx, referenceText, result) {
         return;
     const user = ctx.from;
     const userId = user.id;
-    const name = [user.first_name, user.last_name].filter(Boolean).join(' ') || 'User';
-    const username = user.username ? `@${user.username}` : 'No username';
+    const name = escapeHtml([user.first_name, user.last_name].filter(Boolean).join(' ') || 'User');
+    const username = user.username ? `@${escapeHtml(user.username)}` : 'No username';
     if (result.success) {
         // Instantly delete Redis key & in-memory timer on successful payment
         try {
@@ -186,7 +187,7 @@ export async function trackPaymentAttempt(ctx, referenceText, result) {
             `🆔 <b>ID:</b> <code>${user.id}</code>\n` +
             `🏦 <b>Bank:</b> ${result.result?.bankName || 'CBE'}\n` +
             `💰 <b>Amount:</b> ${result.result?.amount || 299} ETB\n` +
-            `🧾 <b>Reference:</b> <code>${referenceText}</code>`;
+            `🧾 <b>Reference:</b> <code>${escapeHtml(referenceText)}</code>`;
         try {
             await sendAdminNotification(ctx, alertMsg, { parse_mode: 'HTML' });
         }
@@ -220,7 +221,7 @@ export async function trackPaymentAttempt(ctx, referenceText, result) {
             `👤 <b>Student:</b> ${name}\n` +
             `💬 <b>Username:</b> ${username}\n` +
             `🆔 <b>User ID:</b> <code>${user.id}</code>\n` +
-            `🧾 <b>Submitted Input:</b> <code>${referenceText.slice(0, 200)}</code>\n` +
+            `🧾 <b>Submitted Input:</b> <code>${escapeHtml(referenceText.slice(0, 200))}</code>\n` +
             `❌ <b>Error Details:</b>\n${formattedReason}\n\n` +
             `⏰ <b>Timestamp:</b> ${new Date().toLocaleString()}\n\n` +
             `💡 <i>You can click "Approve" below to instantly grant VIP access to this user directly via Telegram!</i>`;
@@ -236,8 +237,8 @@ export async function notifyAdminPaymentError(ctx, referenceText, error) {
         return;
     const user = ctx.from;
     const userId = user.id;
-    const name = [user.first_name, user.last_name].filter(Boolean).join(' ') || 'User';
-    const username = user.username ? `@${user.username}` : 'No username';
+    const name = escapeHtml([user.first_name, user.last_name].filter(Boolean).join(' ') || 'User');
+    const username = user.username ? `@${escapeHtml(user.username)}` : 'No username';
     let errorDetails = error?.response?.data?.message || error?.message || String(error);
     if (errorDetails === 'error.http.500' || errorDetails.includes('error.http.500')) {
         errorDetails = `CBE Network 500 Error: Transaction token not found on CBE network or CBE server offline. (Raw: error.http.500)`;
@@ -251,8 +252,8 @@ export async function notifyAdminPaymentError(ctx, referenceText, error) {
         `👤 <b>Student:</b> ${name}\n` +
         `💬 <b>Username:</b> ${username}\n` +
         `🆔 <b>User ID:</b> <code>${userId}</code>\n` +
-        `🧾 <b>Submitted Input:</b> <code>${referenceText.slice(0, 200)}</code>\n` +
-        `⚠️ <b>Exception:</b> <code>${errorDetails}</code>\n` +
+        `🧾 <b>Submitted Input:</b> <code>${escapeHtml(referenceText.slice(0, 200))}</code>\n` +
+        `⚠️ <b>Exception:</b> <code>${escapeHtml(String(errorDetails))}</code>\n` +
         `⏰ <b>Timestamp:</b> ${new Date().toLocaleString()}\n\n` +
         `💡 <i>Click "Approve" below to manually grant VIP access to this student without checking Docker logs!</i>`;
     try {
@@ -278,7 +279,8 @@ export async function handleAdminFollowupAction(ctx, actionData) {
             const overrideRef = `ADMIN_OVERRIDE_${Date.now()}_${targetUserId}`;
             const res = await apiService.verifyBankPayment(targetUserId, overrideRef, tier);
             if (res?.success) {
-                const tierTitle = tier === 'weekly' ? '1 WEEK VIP' : '1 MONTH VIP';
+                const { tierLabel } = await import('../commands/payment.command.js');
+                const tierTitle = tierLabel(tier);
                 const userMsg = `🎉 *የVIP አባልነትዎ ተፈቅዷል!*\n\n` +
                     `🎁 *እንኳን ደስ አሎት!* አሁን የ **${tierTitle}** Maraki Premium አባልነት አግኝተዋል።\n` +
                     `🌟 አሁን ያለገደብ የMaraki AI የድምጽ ውይይት፣ የልምምድ ሞጁሎች እና ፈተናዎችን መጠቀም ይችላሉ።`;

@@ -1,6 +1,8 @@
 import { apiService } from '../services/api.service.js';
 import { getSession, setSession } from '../utils/redis.js';
 import { InlineKeyboard } from 'grammy';
+import { isReservedPaymentReference, checkRateLimit } from '../utils/security.util.js';
+import { formatDualDate } from '../utils/ethiopian-calendar.util.js';
 import { trackUpgradeIntent, trackPaymentAttempt, notifyAdminPaymentError, } from '../utils/analytics.util.js';
 export async function handlePaymentCommand(ctx) {
     if (!ctx.from)
@@ -11,7 +13,7 @@ export async function handlePaymentCommand(ctx) {
         if (user && (user.isMarakiPremium || user.isPremium) && user.subscriptionExpiresAt) {
             const expires = new Date(user.subscriptionExpiresAt);
             if (expires > new Date()) {
-                const formattedDate = expires.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+                const formattedDate = formatDualDate(expires);
                 activeNotice =
                     `🌟 *ጊዜ ያልደረሰ VIP subscription አለዎት!*\n` +
                         `አሁን ላይ active የሆነ የMaraki AI VIP subscription አለዎት (እስከ *${formattedDate}* የሚያገለግል)።\n\n` +
@@ -89,7 +91,8 @@ export async function handlePaymentSelection(ctx, data) {
         `✅ *እንዴት active ማድረግ ይቻላል?*\n` +
         `1. ከላይ ካሉት (CBE / Dashen / Telebirr) ወደ **አንዱ** ብቻ በትክክል *${amount} ETB* ያስገቡ።\n` +
         `2. ከCBE / Dashen / Telebirr የክፍያውን ሊንክ ኮፒ ያድርጉ ወይም reference ቁጥሩን ይውሰዱ።\n` +
-        `3. ሊንኩን እዚሁ ቻት ላይ ፔስት (Paste) ያድርጉ ወይም ከታች **"Verify Payment"** ይጫኑ!\n\n` +
+        `3. ሊንኩን ወይም ሙሉውን SMS እዚሁ ቻት ላይ ፔስት (Paste) ያድርጉ ወይም ከታች **"Verify Payment"** ይጫኑ!\n` +
+        `   ሊንክ ከሌለዎት የደረሰኙን screenshot ይላኩ — የድጋፍ ቡድናችን ያረጋግጣል።\n\n` +
         `⚡ ክፍያዎ በሰከንዶች ውስጥ ተረጋግጦ active ይሆናል!${extensionNotice}`;
     try {
         await ctx.deleteMessage();
@@ -113,6 +116,17 @@ export async function handleReceiptVerification(ctx, referenceText) {
     if (!ctx.from)
         return;
     const telegramId = ctx.from.id;
+    // System-only references (admin overrides) can never be submitted by a user.
+    if (isReservedPaymentReference(referenceText)) {
+        console.warn(`[Payment] Blocked reserved reference from user ${telegramId}`);
+        await ctx.reply('❌ Invalid payment reference. Please paste the receipt link or transaction ID from your bank.');
+        return;
+    }
+    // Each check hits the bank network: cap it to stop brute-forcing references.
+    if (!(await checkRateLimit(`payment_verify:${telegramId}`, 5, 15 * 60))) {
+        await ctx.reply('⏳ Too many verification attempts. Please wait 15 minutes and try again, or contact support.');
+        return;
+    }
     await ctx.reply(`🔄 *Verifying your bank receipt with the bank network... Please wait...*`, {
         parse_mode: 'Markdown',
     });
@@ -133,26 +147,14 @@ export async function handleReceiptVerification(ctx, referenceText) {
         }
         catch (e) { }
         if (result.success) {
-            const amountPaid = result.result?.amount || 550;
-            let durationText = '1 MONTH';
-            if (amountPaid >= 5509) {
-                durationText = '12 MONTHS';
-            }
-            else if (amountPaid >= 1299) {
-                durationText = '3 MONTHS';
-            }
-            else if (amountPaid >= 550) {
-                durationText = '1 MONTH';
-            }
-            else if (amountPaid >= 149) {
-                durationText = '1 WEEK';
-            }
+            const amountPaid = Number(result.result?.amount) || 550;
+            const durationText = durationLabelForAmount(amountPaid);
             const wasExtended = result.wasExtended;
             const headerTitle = wasExtended
                 ? '🎉 *የአባልነት ጊዜዎ በተሳካ ሁኔታ ተራዝሟል!*'
                 : '🎉 *ክፍያዎ በተሳካ ሁኔታ ተረጋግጧል!*';
             const newExpiry = result.user?.subscriptionExpiresAt
-                ? new Date(result.user.subscriptionExpiresAt).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+                ? formatDualDate(new Date(result.user.subscriptionExpiresAt))
                 : 'Active';
             const extensionMessage = wasExtended
                 ? `🔄 *የVIP አባልነትዎ ተራዝሟል!* (+${durationText})\n` +
@@ -181,5 +183,26 @@ export async function handleReceiptVerification(ctx, referenceText) {
         }
         catch (e) { }
         await ctx.reply(`⚠️ *የኔትዎርክ ችግር*: በአሁኑ ሰዓት ከባንክ ኔትዎርክ ጋር መገናኘት አልተቻለም። እባክዎን ከጥቂት ደቂቃዎች በኋላ እንደገና ይሞክሩ።`);
+    }
+}
+/** Plan label for a verified amount. Thresholds must match the prices shown in handlePaymentCommand. */
+export function durationLabelForAmount(amountPaid) {
+    if (amountPaid >= 4999)
+        return '12 MONTHS';
+    if (amountPaid >= 1299)
+        return '3 MONTHS';
+    if (amountPaid >= 550)
+        return '1 MONTH';
+    if (amountPaid >= 149)
+        return '1 WEEK';
+    return '1 MONTH';
+}
+/** Human label for a tier id (weekly / monthly / quarterly / yearly). */
+export function tierLabel(tier) {
+    switch (tier) {
+        case 'weekly': return '1 WEEK VIP';
+        case 'quarterly': return '3 MONTHS VIP';
+        case 'yearly': return '1 YEAR VIP';
+        default: return '1 MONTH VIP';
     }
 }

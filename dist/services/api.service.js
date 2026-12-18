@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { getSession, setSession } from '../utils/redis.js';
+import { getInternalToken } from '../utils/security.util.js';
 export class ApiService {
     backendUrl;
     constructor() {
@@ -8,9 +9,26 @@ export class ApiService {
             ? rawBackendUrl
             : 'https://dashboard-backend-production-6674.up.railway.app';
         this.backendUrl = resolvedBackendUrl.replace(/\/+$/, '');
-        const internalApiKey = process.env.INTERNAL_API_KEY || 'maraki-internal-secret-key-12345';
-        axios.defaults.headers.common['X-Maraki-Bot-Key'] = internalApiKey;
-        axios.defaults.headers.common['x-internal-token'] = process.env.INTERNAL_API_TOKEN || 'dev-internal-token-123';
+        // Secrets come only from the environment; never fall back to values committed in source.
+        // Attached per-request to the backend only (never as global axios defaults, which would
+        // leak them to Telegram, Gemini or any other third-party host axios talks to).
+        const internalApiKey = (process.env.INTERNAL_API_KEY || '').trim();
+        const internalToken = getInternalToken();
+        if (!internalApiKey || !internalToken) {
+            console.warn('[ApiService] INTERNAL_API_KEY / INTERNAL_API_TOKEN not set; backend internal calls will be rejected.');
+        }
+        const backendOrigin = this.backendUrl;
+        axios.interceptors?.request?.use?.((config) => {
+            const url = config.url || '';
+            if (url.startsWith(backendOrigin)) {
+                config.headers = config.headers || {};
+                if (internalApiKey)
+                    config.headers['X-Maraki-Bot-Key'] = internalApiKey;
+                if (internalToken)
+                    config.headers['x-internal-token'] = internalToken;
+            }
+            return config;
+        });
     }
     // User Management via REST API
     async getUserByTelegramId(telegramId) {
@@ -338,7 +356,7 @@ export class ApiService {
     }
     // ── Survey Methods ──────────────────────────────────────────────────────────
     async saveSurveyStep1(telegramId, primaryChoice) {
-        const token = process.env.INTERNAL_API_TOKEN || 'dev-internal-token-123';
+        const token = getInternalToken() || '';
         try {
             const { data } = await axios.post(`${this.backendUrl}/survey/internal/step1`, { telegramId: String(telegramId), primaryChoice }, {
                 headers: {
@@ -355,7 +373,7 @@ export class ApiService {
         }
     }
     async saveSurveyStep2(telegramId, followUpChoice) {
-        const token = process.env.INTERNAL_API_TOKEN || 'dev-internal-token-123';
+        const token = getInternalToken() || '';
         try {
             const { data } = await axios.post(`${this.backendUrl}/survey/internal/step2`, { telegramId: String(telegramId), followUpChoice }, {
                 headers: {

@@ -4,7 +4,7 @@ import { translationPrompt } from '../prompt/translation.prompt.js';
 export async function translationCommand(ctx) {
     if (!ctx.from)
         return;
-    await ctx.reply(`🌐 Please send me the Amharic sentence you want to translate.`);
+    await ctx.reply(`🌐 ወደ እንግሊዝኛ መተርጎም የሚፈልጉትን ዓረፍተ ነገር ይላኩ።\nSend me a sentence in Amharic, Afaan Oromo or Tigrinya to translate into English.`);
 }
 export async function handleTranslation(ctx) {
     if (!ctx.from || !ctx.message?.text)
@@ -51,5 +51,5 @@ export async function startTranslation(ctx) {
     catch (error) {
         console.warn('Could not clear conversation context:', error);
     }
-    await ctx.reply(`Send me your Amharic text 🇪🇹`);
+    await ctx.reply(`ጽሑፍዎን ይላኩ 🇪🇹\nSend your Amharic, Afaan Oromo or Tigrinya text.`);
 }
