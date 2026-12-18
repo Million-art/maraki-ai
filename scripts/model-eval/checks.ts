@@ -37,8 +37,14 @@ export function countEthiopic(text: string): number {
   return (text.match(ETHIOPIC) || []).length;
 }
 
+// Any letter that is neither Latin nor Ge'ez: catches scripts not named above too
+// (Gemma 4 26B was seen putting Bengali letters inside an Amharic word).
+const OTHER_LETTER = /(?![\p{Script=Latin}\p{Script=Ethiopic}])\p{L}/u;
+
 export function foreignScriptsIn(text: string): string[] {
-  return FOREIGN_SCRIPTS.filter(([, re]) => re.test(text)).map(([name]) => name);
+  const named = FOREIGN_SCRIPTS.filter(([, re]) => re.test(text)).map(([name]) => name);
+  if (!named.length && OTHER_LETTER.test(text)) named.push('other');
+  return named;
 }
 
 export function wordCount(text: string): number {

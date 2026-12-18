@@ -50,6 +50,8 @@ describe('model-eval checks', () => {
     expect(countEthiopic('ሰላም abc')).toBe(3);
     expect(foreignScriptsIn('Привет')).toEqual(['Cyrillic']);
     expect(foreignScriptsIn('በከွန်ቶች')).toEqual(['Myanmar']);
+    expect(foreignScriptsIn('ለመদিকে')).toEqual(['other']);       // Bengali
+    expect(foreignScriptsIn('Café, naïve — ሰላም! 9:00 💡')).toEqual([]); // accents, emoji, punctuation are fine
     expect(runChecks(byId('translation-1'), '**Hello**, how are you? ሰላም ማለት hello ነው፣ በእንግሊዝኛ').find(ch => ch.name === 'no markdown asterisks')?.pass).toBe(false);
   });
 

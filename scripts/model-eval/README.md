@@ -43,6 +43,7 @@ Options:
 - `--task lesson,followup` – only some tasks
 - `--limit 5` – first N cases, for a quick try
 - `--a none` – test only the model given in `--b` (no Gemini comparison); the report then rates each answer on its own
+- `--recheck <results.json>` – re-score saved answers with the current checks and rewrite the report (no model calls)
 - `--concurrency 1` – requests in parallel per model (default 2; use 1 on a laptop)
 - `LOCAL_LLM_API_KEY` – bearer token if your server needs one
 - `EVAL_TIMEOUT_MS` – per-request timeout (default 180000)

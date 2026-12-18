@@ -10,10 +10,14 @@
  *         openai:<baseUrl>#<model>     e.g. openai:http://localhost:8080/v1#gemma-4-E4B-it
  *
  * Writes results.json and report.html into a new timestamped folder.
+ *
+ *   npm run eval:models -- --recheck <results.json>
+ * re-scores saved answers with the current checks and rewrites the report next to them
+ * (no model calls).
  */
 import dotenv from 'dotenv';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { CASES, type EvalCase } from './cases.js';
 import { runChecks } from './checks.js';
 import { makeProvider, type Provider } from './providers.js';
@@ -60,7 +64,22 @@ async function runAll(provider: Provider, cases: EvalCase[], concurrency: number
   return out;
 }
 
+function recheck(file: string) {
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  const results: CaseResult[] = saved.results.map((r: CaseResult) => ({
+    case: r.case,
+    answers: r.answers.map(a => (a.error ? a : { ...a, checks: runChecks(r.case, a.text) })),
+  }));
+  const summaries = results[0].answers.map((_, i) => summarize(results, i));
+  writeFileSync(file, JSON.stringify({ ...saved, results }, null, 2));
+  writeFileSync(join(dirname(file), 'report.html'), buildReport(saved.runId, results, summaries));
+  for (const s of summaries) console.log(`  ${s.model}: ${s.allChecksPass}/${results.length} passed every check`);
+  console.log(`Report: ${join(dirname(file), 'report.html')}`);
+}
+
 async function main() {
+  const recheckFile = arg('recheck');
+  if (recheckFile) return recheck(recheckFile);
   const specA = arg('a', DEFAULT_A)!;
   const specB = arg('b', DEFAULT_B)!;
   const tasks = arg('task')?.split(',').map(s => s.trim()).filter(Boolean);
