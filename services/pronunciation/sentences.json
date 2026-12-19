@@ -1,0 +1,203 @@
+{
+ "version": 1,
+ "sentences": [
+  {
+   "id": "b1",
+   "level": "beginner",
+   "text": "I think these three are mine.",
+   "focus": {
+    "am": "th (θ / ð) እና ረዥም \"ee\"",
+    "en": "th (θ / ð) and long \"ee\""
+   }
+  },
+  {
+   "id": "b2",
+   "level": "beginner",
+   "text": "The snake is in the snow.",
+   "focus": {
+    "am": "sn- በቃል መጀመሪያ እና \"ay\" / \"oh\" ድምፆች",
+    "en": "sn- at the start of a word, and the \"ay\" / \"oh\" sounds"
+   }
+  },
+  {
+   "id": "b3",
+   "level": "beginner",
+   "text": "Please call Stella.",
+   "focus": {
+    "am": "st- በቃል መጀመሪያ",
+    "en": "st- at the start of a word"
+   }
+  },
+  {
+   "id": "b4",
+   "level": "beginner",
+   "text": "We need two spoons.",
+   "focus": {
+    "am": "sp- እና የመጨረሻው -s (z)",
+    "en": "sp- and final -s said as z"
+   }
+  },
+  {
+   "id": "b5",
+   "level": "beginner",
+   "text": "Thank you very much.",
+   "focus": {
+    "am": "th (θ) እና v",
+    "en": "th (θ) and v"
+   }
+  },
+  {
+   "id": "b6",
+   "level": "beginner",
+   "text": "I take the bus to school.",
+   "focus": {
+    "am": "\"ay\" (take) እና sk- (school)",
+    "en": "\"ay\" (take) and sk- (school)"
+   }
+  },
+  {
+   "id": "b7",
+   "level": "beginner",
+   "text": "This is my sister's phone.",
+   "focus": {
+    "am": "th (ð)፣ -s (z) እና \"oh\"",
+    "en": "th (ð), -s said as z, and \"oh\""
+   }
+  },
+  {
+   "id": "b8",
+   "level": "beginner",
+   "text": "I drink coffee with my brother.",
+   "focus": {
+    "am": "th (ð) እና dr- በቃል መጀመሪያ",
+    "en": "th (ð) and dr- at the start of a word"
+   }
+  },
+  {
+   "id": "i1",
+   "level": "intermediate",
+   "text": "Ethiopia has thirteen months of sunshine.",
+   "focus": {
+    "am": "th (θ) እና \"ur\" (thir-)",
+    "en": "th (θ) and \"ur\" (thir-)"
+   }
+  },
+  {
+   "id": "i2",
+   "level": "intermediate",
+   "text": "My sister sells spices at Merkato.",
+   "focus": {
+    "am": "sp- እና የመጨረሻው -s",
+    "en": "sp- and final -s"
+   }
+  },
+  {
+   "id": "i3",
+   "level": "intermediate",
+   "text": "These students study English every day.",
+   "focus": {
+    "am": "st- እና ð / ረዥም \"ee\"",
+    "en": "st-, ð and long \"ee\""
+   }
+  },
+  {
+   "id": "i4",
+   "level": "intermediate",
+   "text": "We visited the stone churches in Lalibela.",
+   "focus": {
+    "am": "v፣ st- እና \"oh\" (stone)",
+    "en": "v, st- and \"oh\" (stone)"
+   }
+  },
+  {
+   "id": "i5",
+   "level": "intermediate",
+   "text": "The bus from Bole to Piassa is full.",
+   "focus": {
+    "am": "ð (the) እና አጭር \"u\" (full)",
+    "en": "ð (the) and short \"u\" (full)"
+   }
+  },
+  {
+   "id": "i6",
+   "level": "intermediate",
+   "text": "Three thick snakes slept near the stream.",
+   "focus": {
+    "am": "θ፣ sn- / sl- / str- እና \"ay\"",
+    "en": "θ, sn- / sl- / str- and \"ay\""
+   }
+  },
+  {
+   "id": "i7",
+   "level": "intermediate",
+   "text": "Please bring the black bags from the store.",
+   "focus": {
+    "am": "br- / bl- እና \"a\" (æ) በ bags",
+    "en": "br- / bl- and the \"a\" (æ) in bags"
+   }
+  },
+  {
+   "id": "i8",
+   "level": "intermediate",
+   "text": "The weather this month is very warm.",
+   "focus": {
+    "am": "ð / θ፣ v እና w",
+    "en": "ð / θ, v and w"
+   }
+  },
+  {
+   "id": "a1",
+   "level": "advanced",
+   "text": "Strong students think through their mistakes.",
+   "focus": {
+    "am": "str-፣ θ / ð እና -ks",
+    "en": "str-, θ / ð and -ks"
+   }
+  },
+  {
+   "id": "a2",
+   "level": "advanced",
+   "text": "Thirty-three thousand people thanked the speaker.",
+   "focus": {
+    "am": "θ በተደጋጋሚ እና -ked (t)",
+    "en": "repeated θ and -ked said as t"
+   }
+  },
+  {
+   "id": "a3",
+   "level": "advanced",
+   "text": "She thoroughly explained the strategy to the board.",
+   "focus": {
+    "am": "θ፣ str- እና -ained (d)",
+    "en": "θ, str- and -ained said as d"
+   }
+  },
+  {
+   "id": "a4",
+   "level": "advanced",
+   "text": "Whether the weather is warm or cold, we will travel.",
+   "focus": {
+    "am": "ð፣ w እና v",
+    "en": "ð, w and v"
+   }
+  },
+  {
+   "id": "a5",
+   "level": "advanced",
+   "text": "The sixth sheep's sick.",
+   "focus": {
+    "am": "ks-θ-s ተደራራቢ ተነባቢዎች",
+    "en": "the ks-θ-s consonant cluster"
+   }
+  },
+  {
+   "id": "a6",
+   "level": "advanced",
+   "text": "Small businesses in Addis grew steadily this year.",
+   "focus": {
+    "am": "sm- / st- እና -sses (ɪz)",
+    "en": "sm- / st- and -sses (ɪz)"
+   }
+  }
+ ]
+}

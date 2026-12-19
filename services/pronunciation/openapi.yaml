@@ -1,0 +1,133 @@
+openapi: 3.0.3
+info:
+  title: Maraki pronunciation practice API ("Say it after Maraki")
+  version: "1"
+  description: |
+    Client-neutral API used by the Telegram bot, and intended for the mobile app and the web
+    mini app. All exercise logic lives here: sentences, scoring, words to fix, and Amharic/English
+    tips. Clients only render `feedback`.
+
+    Auth: every endpoint except /v1/health needs `X-Api-Key`. Keys are for servers: the bot, and
+    Maraki's backend acting for a logged-in app user. Do not ship a key inside the mobile app.
+    The app should call the backend, which checks the user and forwards the recording.
+servers:
+  - url: http://localhost:8790
+components:
+  securitySchemes:
+    apiKey: { type: apiKey, in: header, name: X-Api-Key }
+  schemas:
+    Bilingual:
+      type: object
+      required: [am, en]
+      properties: { am: { type: string }, en: { type: string } }
+    Sentence:
+      type: object
+      required: [id, level, text, focus]
+      properties:
+        id: { type: string, example: b2 }
+        level: { type: string, enum: [beginner, intermediate, advanced] }
+        text: { type: string, example: The snake is in the snow. }
+        focus: { $ref: '#/components/schemas/Bilingual' }
+    Feedback:
+      type: object
+      required: [status, score, band, accuracy, fluency, words_to_fix, words]
+      properties:
+        status:
+          type: string
+          enum: [scored, retry_audio, incomplete]
+          description: Show score and words_to_fix only when "scored"; otherwise show `message` and ask for a new recording.
+        message: { allOf: [{ $ref: '#/components/schemas/Bilingual' }], nullable: true }
+        score: { type: integer, minimum: 0, maximum: 100, example: 69 }
+        band:
+          type: object
+          properties:
+            key: { type: string, enum: [excellent, good, getting_there, practise_again] }
+            emoji: { type: string }
+            am: { type: string }
+            en: { type: string }
+        accuracy: { type: integer, minimum: 0, maximum: 100 }
+        fluency: { type: integer, minimum: 0, maximum: 100 }
+        words_to_fix:
+          type: array
+          maxItems: 3
+          items:
+            type: object
+            properties:
+              word: { type: string, example: snake }
+              score: { type: integer }
+              sound: { type: string, nullable: true, description: IPA of the weakest sound, example: eɪ }
+              tip: { $ref: '#/components/schemas/Bilingual' }
+        words:
+          type: array
+          description: Every word in order with its 0-100 score, for colouring the sentence.
+          items:
+            type: object
+            properties: { word: { type: string }, score: { type: integer } }
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              enum: [unauthorized, not_found, bad_text, no_audio, too_large, too_long, too_short,
+                     unsupported_audio, unreadable_audio, internal]
+            message: { type: string }
+security: [{ apiKey: [] }]
+paths:
+  /v1/health:
+    get:
+      security: []
+      responses:
+        "200": { description: OK, content: { application/json: { example: { status: ok, api_version: 1 } } } }
+  /v1/sentences:
+    get:
+      parameters:
+        - { name: level, in: query, schema: { type: string }, description: "CEFR (A1-C2) or beginner/intermediate/advanced; omit for all" }
+      responses:
+        "200":
+          description: Sentence bank
+          content:
+            application/json:
+              schema: { type: object, properties: { sentences: { type: array, items: { $ref: '#/components/schemas/Sentence' } } } }
+  /v1/sentences/next:
+    get:
+      parameters:
+        - { name: level, in: query, schema: { type: string } }
+        - { name: exclude, in: query, schema: { type: string }, description: Comma-separated ids used recently }
+      responses:
+        "200":
+          description: One sentence
+          content: { application/json: { schema: { type: object, properties: { sentence: { $ref: '#/components/schemas/Sentence' } } } } }
+  /v1/sentences/{id}:
+    get:
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: One sentence, content: { application/json: { schema: { type: object, properties: { sentence: { $ref: '#/components/schemas/Sentence' } } } } } }
+        "404": { description: Unknown id, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /v1/attempts:
+    post:
+      summary: Score one recording
+      description: |
+        The request body is the recording file as-is, up to 30 s and 3 MB.
+        These formats are read directly: OGG/Opus (Telegram), WAV, MP3 and FLAC.
+        These are converted with ffmpeg: M4A/AAC (iOS AVAudioRecorder, Android MediaRecorder), WebM (browsers), 3GP and AMR.
+      parameters:
+        - { name: sentence_id, in: query, schema: { type: string }, description: A bank sentence (preferred) }
+        - { name: text, in: query, schema: { type: string, maxLength: 300 }, description: Free text instead of sentence_id }
+      requestBody:
+        required: true
+        content: { application/octet-stream: { schema: { type: string, format: binary } } }
+      responses:
+        "200":
+          description: Feedback
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sentence: { type: object, properties: { id: { type: string, nullable: true }, text: { type: string } } }
+                  feedback: { $ref: '#/components/schemas/Feedback' }
+                  detail: { type: object, description: Raw per-word and per-sound scores (unstable; for analytics) }
+        "4XX": { description: Bad request, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }

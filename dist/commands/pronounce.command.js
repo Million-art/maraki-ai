@@ -3,7 +3,9 @@ import * as googleTTS from 'google-tts-api';
 import { apiService } from '../services/api.service.js';
 import { getSession, setSession } from '../utils/redis.js';
 import { checkRateLimit } from '../utils/security.util.js';
-import { findSentence, formatFeedback, isPronunciationEnabled, normalizeLevel, pickSentence, scorePronunciation, } from '../utils/pronunciation.util.js';
+import { formatFeedback, formatPrompt, getNextSentence, isPronunciationEnabled, submitAttempt, } from '../utils/pronunciation.util.js';
+// Telegram front end for the pronunciation practice API. The exercise itself (sentences,
+// scoring, tips) lives in services/pronunciation so the mobile app can reuse it unchanged.
 export const PRONUNCIATION_MODE = 'pronunciation';
 const MAX_VOICE_SECONDS = 30;
 const RECENT_KEEP = 5;
@@ -30,20 +32,16 @@ async function sendModelAudio(ctx, text) {
 async function sendPrompt(ctx, sentence, withAudio) {
     if (withAudio)
         await sendModelAudio(ctx, sentence.text);
-    await ctx.reply(`🗣️ <b>Say it after Maraki</b>\n\n` +
-        `ይህንን ዓረፍተ ነገር በድምፅ መልዕክት (voice note) ያንብቡ፦\n\n` +
-        `📖 <b>${sentence.text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</b>\n\n` +
-        `🎯 <i>ትኩረት፦ ${sentence.focusAm}</i>\n\n` +
-        `🎙️ የማይክሮፎን ምልክቱን ተጭነው ይያዙ፣ ያንብቡ፣ ከዚያ ይልቀቁ።\n` +
-        `<i>Hold the 🎤 button, read the sentence, then release.</i>`, { parse_mode: 'HTML', reply_markup: promptKeyboard() });
+    await ctx.reply(formatPrompt(sentence), { parse_mode: 'HTML', reply_markup: promptKeyboard() });
 }
+const UNAVAILABLE_MSG = '⚠️ የድምፅ ልምምዱ አሁን አይገኝም። እባክዎ ትንሽ ቆይተው ይሞክሩ። <i>Pronunciation practice is unavailable right now — please try again shortly.</i>';
 async function userLevel(userId) {
     try {
         const user = await apiService.getUserByTelegramId(userId);
-        return normalizeLevel(user?.cefrLevel || user?.level);
+        return user?.cefrLevel || user?.level || 'beginner';
     }
     catch {
-        return normalizeLevel(null);
+        return 'beginner';
     }
 }
 /** /speak and the "pronounce" / "pron_next" buttons: start or advance practice. */
@@ -56,11 +54,19 @@ export async function pronounceCommand(ctx) {
     }
     const session = (await getSession(ctx.from.id)) || {};
     const recent = Array.isArray(session.pronRecent) ? session.pronRecent : [];
-    const sentence = pickSentence(await userLevel(ctx.from.id), recent);
+    let sentence;
+    try {
+        sentence = await getNextSentence(await userLevel(ctx.from.id), recent);
+    }
+    catch (e) {
+        console.error('[Pronunciation] Could not fetch a sentence:', e?.message || e);
+        await ctx.reply(UNAVAILABLE_MSG, { parse_mode: 'HTML' });
+        return;
+    }
     await setSession(ctx.from.id, {
         ...session,
         mode: PRONUNCIATION_MODE,
-        pronSentenceId: sentence.id,
+        pronSentence: sentence,
         pronRecent: [sentence.id, ...recent.filter((id) => id !== sentence.id)].slice(0, RECENT_KEEP),
         timestamp: Date.now(),
         userId: ctx.from.id,
@@ -72,8 +78,8 @@ export async function pronounceRetry(ctx) {
     if (!ctx.from)
         return;
     const session = await getSession(ctx.from.id);
-    const sentence = findSentence(session?.pronSentenceId);
-    if (!sentence || session?.mode !== PRONUNCIATION_MODE) {
+    const sentence = session?.pronSentence;
+    if (!sentence?.id || session?.mode !== PRONUNCIATION_MODE) {
         await pronounceCommand(ctx);
         return;
     }
@@ -96,8 +102,8 @@ export async function handleVoiceMessage(ctx) {
     if (!media)
         return;
     const session = await getSession(ctx.from.id);
-    const sentence = findSentence(session?.pronSentenceId);
-    if (session?.mode !== PRONUNCIATION_MODE || !sentence) {
+    const sentence = session?.pronSentence;
+    if (session?.mode !== PRONUNCIATION_MODE || !sentence?.id) {
         await ctx.reply(isPronunciationEnabled()
             ? '🎙️ የድምፅ መልዕክትዎ ደርሷል! አጠራርዎን ለመለማመድ /speak ይጫኑ — ዓረፍተ ነገር እሰጥዎታለሁ፣ እርስዎ ያነባሉ፣ እኔ ነጥብ እሰጣለሁ።\n' +
                 '<i>To practise pronunciation, tap /speak: I give you a sentence, you read it, I score it.</i>'
@@ -119,15 +125,16 @@ export async function handleVoiceMessage(ctx) {
     try {
         await ctx.replyWithChatAction('typing').catch(() => { });
         const audio = await downloadTelegramFile(ctx, media.file_id);
-        const result = await scorePronunciation(audio, sentence.text);
-        console.log(`[Pronunciation] user ${ctx.from.id} sentence ${sentence.id} total ${result.total} weak ${result.words.filter((w) => w.prob < 0.5).length}`);
-        await ctx.reply(formatFeedback(sentence.text, result), { parse_mode: 'HTML', reply_markup: feedbackKeyboard() });
+        const result = await submitAttempt(sentence.id, audio);
+        const fb = result.feedback;
+        console.log(`[Pronunciation] user ${ctx.from.id} sentence ${sentence.id} ${fb.status} ${fb.score} fix ${fb.words_to_fix.length}`);
+        await ctx.reply(formatFeedback(result), { parse_mode: 'HTML', reply_markup: feedbackKeyboard() });
     }
     catch (e) {
         console.error('[Pronunciation] Scoring failed:', e?.message || e);
-        const unreadable = e?.status === 422;
+        const unreadable = e?.status === 422 || e?.status === 415;
         await ctx.reply(unreadable
             ? '🎙️ ቅጂውን ማዳመጥ አልቻልኩም። እባክዎ እንደገና ይቅዱ። <i>I couldn\'t hear that recording — please record it again.</i>'
-            : '⚠️ አሁን ነጥብ መስጠት አልቻልኩም። እባክዎ ትንሽ ቆይተው ይሞክሩ። <i>Scoring is unavailable right now — please try again shortly.</i>', { parse_mode: 'HTML', reply_markup: feedbackKeyboard() });
+            : UNAVAILABLE_MSG, { parse_mode: 'HTML', reply_markup: feedbackKeyboard() });
     }
 }
