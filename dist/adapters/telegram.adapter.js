@@ -13,6 +13,7 @@ import { quizCommand, handleQuizAnswer } from '../commands/quiz.command.js';
 import { adminStatusCommand, adminIntelligenceCommand, handleAdminCallback } from '../commands/admin.command.js';
 import { handlePaymentCommand, handleReceiptVerification } from '../commands/payment.command.js';
 import { challengeCommand } from '../commands/challenge.command.js';
+import { pronounceCommand, pronounceRetry, handleVoiceMessage } from '../commands/pronounce.command.js';
 import { handleSurvey1, handleSurvey2, awaitingSurveyTextUsers } from '../commands/survey.command.js';
 import { updateUserLevel } from '../services/user.service.js';
 import { setSession, getSession } from '../utils/redis.js';
@@ -161,6 +162,7 @@ bot.command('usage', usageCommand);
 bot.command('quiz', quizCommand);
 bot.command('challenge', challengeCommand);
 bot.command('daily_challenge', challengeCommand);
+bot.command(['speak', 'pronounce'], pronounceCommand);
 bot.command('pay', handlePaymentCommand);
 bot.command('subscribe', handlePaymentCommand);
 bot.command('admin_status', adminStatusCommand);
@@ -245,6 +247,8 @@ bot.on('message:document', async (ctx) => {
     }
     await ctx.reply('📎 ይህንን ፋይል መክፈት አልችልም። ለክፍያ ማረጋገጫ የደረሰኝ ሊንክ፣ SMS ወይም screenshot ይላኩ።\n<i>I can\'t open this file. For payment, send the receipt link, SMS or a screenshot.</i>', { parse_mode: 'HTML' });
 });
+// Voice notes: scored in "Say it after Maraki" pronunciation practice, otherwise a hint.
+bot.on(['message:voice', 'message:audio'], handleVoiceMessage);
 bot.on('message:animation', async (ctx) => {
     if (!isAdminUser(ctx.from.id))
         return;
@@ -360,6 +364,7 @@ bot.on('message:text', async (ctx) => {
                 `/lesson - ✨ Learn English\n` +
                 `/quiz - 🧠 Take a quiz\n` +
                 `/translation - 🌐 Amharic to English translation\n` +
+                `/speak - 🗣️ Pronunciation practice (voice note)\n` +
                 `/referral_link - 🔗 Get your referral link\n` +
                 `/level - 📊 Check your level\n` +
                 `/usage - 📊 Check usage limits\n` +
@@ -504,6 +509,13 @@ bot.on('callback_query:data', async (ctx) => {
             case 'daily_challenge':
             case 'challenge':
                 await challengeCommand(ctx);
+                break;
+            case 'pronounce':
+            case 'pron_next':
+                await pronounceCommand(ctx);
+                break;
+            case 'pron_retry':
+                await pronounceRetry(ctx);
                 break;
             case 'close':
                 return ctx.deleteMessage();

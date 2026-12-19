@@ -46,6 +46,7 @@ const initialize = async () => {
                 await bot.api.setMyCommands([
                     { command: 'start', description: '🎙️ Speak with Maraki (Voice App)' },
                     { command: 'challenge', description: '🔥 Daily Challenge' },
+                    ...(process.env.PRONUNCIATION_SERVICE_URL ? [{ command: 'speak', description: '🗣️ Pronunciation practice' }] : []),
                 ]);
             } catch (cmdErr) {
                 console.warn('Could not set bot commands menu:', cmdErr);

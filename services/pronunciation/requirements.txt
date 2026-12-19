@@ -1,0 +1,2 @@
+# Pronunciation scoring (Apache-2.0 code; model Apache-2.0 + CC-BY-SA-4.0). No torch needed.
+pronunciada==1.4.1

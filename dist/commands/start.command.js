@@ -1,4 +1,5 @@
 import { InlineKeyboard } from "grammy";
+import { isPronunciationEnabled } from "../utils/pronunciation.util.js";
 import { getStartMenuMsg } from "../messages/start.message.js";
 import { registerOrUpdate } from "../services/user.service.js";
 import { setSession, redis } from "../utils/redis.js";
@@ -76,6 +77,10 @@ export async function startCommand(ctx) {
             keyboard.webApp("🎙️ Speak with Maraki (Voice App)", miniAppUrl);
         }
         keyboard.row().text("🔥 Daily Challenge", "daily_challenge");
+        // Pronunciation practice appears once the scoring service is configured.
+        if (isPronunciationEnabled()) {
+            keyboard.row().text("🗣️ Say it after Maraki", "pronounce");
+        }
         const welcomeMsg = getStartMenuMsg(ctx.from.first_name || "Friend");
         await ctx.reply(welcomeMsg, { parse_mode: 'HTML', reply_markup: keyboard });
     }

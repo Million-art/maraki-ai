@@ -4,14 +4,20 @@
  *   npm run eval:models -- [--a <spec>] [--b <spec>] [--task grammar,lesson] [--limit 10]
  *                          [--concurrency 2] [--out scripts/model-eval/out]
  *
+ * --a none runs only model B (no comparison; the report rates each answer on its own).
+ *
  * Specs:  gemini:<model>               e.g. gemini:gemini-3.5-flash-lite (needs GEMINI_API_KEY)
  *         openai:<baseUrl>#<model>     e.g. openai:http://localhost:8080/v1#gemma-4-E4B-it
  *
  * Writes results.json and report.html into a new timestamped folder.
+ *
+ *   npm run eval:models -- --recheck <results.json>
+ * re-scores saved answers with the current checks and rewrites the report next to them
+ * (no model calls).
  */
 import dotenv from 'dotenv';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { CASES, type EvalCase } from './cases.js';
 import { runChecks } from './checks.js';
 import { makeProvider, type Provider } from './providers.js';
@@ -58,7 +64,22 @@ async function runAll(provider: Provider, cases: EvalCase[], concurrency: number
   return out;
 }
 
+function recheck(file: string) {
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  const results: CaseResult[] = saved.results.map((r: CaseResult) => ({
+    case: r.case,
+    answers: r.answers.map(a => (a.error ? a : { ...a, checks: runChecks(r.case, a.text) })),
+  }));
+  const summaries = results[0].answers.map((_, i) => summarize(results, i));
+  writeFileSync(file, JSON.stringify({ ...saved, results }, null, 2));
+  writeFileSync(join(dirname(file), 'report.html'), buildReport(saved.runId, results, summaries));
+  for (const s of summaries) console.log(`  ${s.model}: ${s.allChecksPass}/${results.length} passed every check`);
+  console.log(`Report: ${join(dirname(file), 'report.html')}`);
+}
+
 async function main() {
+  const recheckFile = arg('recheck');
+  if (recheckFile) return recheck(recheckFile);
   const specA = arg('a', DEFAULT_A)!;
   const specB = arg('b', DEFAULT_B)!;
   const tasks = arg('task')?.split(',').map(s => s.trim()).filter(Boolean);
@@ -70,7 +91,7 @@ async function main() {
   if (limit > 0) cases = cases.slice(0, limit);
   if (!cases.length) throw new Error(`No cases match --task ${tasks?.join(',')}`);
 
-  const providers = [makeProvider(specA), makeProvider(specB)];
+  const providers = specA === 'none' ? [makeProvider(specB)] : [makeProvider(specA), makeProvider(specB)];
   const runId = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 
   // One model at a time: a local server is usually busy with one request already.
@@ -80,8 +101,8 @@ async function main() {
     answers.push(await runAll(p, cases, concurrency));
   }
 
-  const results: CaseResult[] = cases.map((c, i) => ({ case: c, answers: [answers[0][i], answers[1][i]] }));
-  const summaries = [summarize(results, 0), summarize(results, 1)];
+  const results: CaseResult[] = cases.map((c, i) => ({ case: c, answers: answers.map(a => a[i]) }));
+  const summaries = providers.map((_, i) => summarize(results, i));
 
   const dir = join(outRoot, runId);
   mkdirSync(dir, { recursive: true });
